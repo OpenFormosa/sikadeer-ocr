@@ -28,6 +28,7 @@ from .model import ctc_decode
 BUDGET = {"text": (1.4, 32), "markdown": (1.5, 48), "json": (1.5, 128), "kv": (1.5, 128), "short": (0.0, 48), "cangjie": (0.0, 640)}
 TOKENS_PER_CTC_CHAR = 2.5          # line crops: limit = 2.5 x CTC characters + 16 (observed max 2.2 tokens/char)
 CHECKED_TYPES = ("heading", "paragraph", "line", "list", "key_value")
+NO_TEXT = ("（沒有文字）", "(沒有文字)")
 
 
 def token_budget(task, h, w, ctc_chars=None):
@@ -220,6 +221,8 @@ def read_lines(model, images, vertical, charset):
     llm = llm_read(model, images, "text", [len(t) for t, _ in ctc])
     out = []
     for (ct, cf), (lt, info) in zip(ctc, llm):
+        if lt.strip() in NO_TEXT:                          # the decoder's answer for an empty crop
+            lt = ""
         r = cross_check(lt, ct, cf)
         r.update(stop=info["stop"], min_prob=min(info["probs"], default=1.0))
         if info["stop"] != "eos" and ct:                   # the decoder ran away on this line: keep the
