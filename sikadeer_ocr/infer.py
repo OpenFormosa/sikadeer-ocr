@@ -24,11 +24,16 @@ from . import preprocess as D
 from . import tasks as T
 from .model import ctc_decode
 
+import os as _os
+OFF = set(filter(None, _os.environ.get("SIKADEER_OFF", "").split(",")))   # ablations only
+
+# What the decoder says for a crop with nothing to read; a line reading this is an empty line.
+NO_TEXT = ("（沒有文字）", "(沒有文字)")
+
 # Token limit = A * (number of 32x32 px cells) + B: generous for real text, tight enough to stop a runaway output.
 BUDGET = {"text": (1.4, 32), "markdown": (1.5, 48), "json": (1.5, 128), "kv": (1.5, 128), "short": (0.0, 48), "cangjie": (0.0, 640)}
 TOKENS_PER_CTC_CHAR = 2.5          # line crops: limit = 2.5 x CTC characters + 16 (observed max 2.2 tokens/char)
 CHECKED_TYPES = ("heading", "paragraph", "line", "list", "key_value")
-NO_TEXT = ("（沒有文字）", "(沒有文字)")
 
 
 def token_budget(task, h, w, ctc_chars=None):
@@ -68,7 +73,34 @@ def cross_check(llm_text, ctc_text, ctc_conf=None, min_conf=0.5):
     for sp in spans:
         s0 = pos[sp["start"]] if sp["start"] < len(pos) else len(shown)
         sp["start"], sp["end"] = s0, (pos[sp["end"] - 1] + 1 if sp["end"] > sp["start"] else s0)
+    # the CTC side as it was read (with its spaces), for prefer_ctc_latin
+    ctc_shown = ctc_text.strip()
+    cpos = [i for i, ch in enumerate(ctc_shown) for _ in _norm(ch)]
+    if len(cpos) == len(b):
+        diffs = [o for o in Levenshtein.opcodes(a, b) if o[0] != "equal"]
+        for (_, i0, i1, j0, j1), sp in zip(diffs, spans):
+            sp["ctc_raw"] = ctc_shown[cpos[j0]:cpos[j1 - 1] + 1] if j1 > j0 else ""
     return dict(text=shown, norm=a, ctc=b, agreement=1.0 - dist / max(1, len(a), len(b)), uncertain=spans)
+
+
+def prefer_ctc_latin(r):
+    """Where the two readers disagree on Latin letters or digits (an ASCII-only span) and CTC read something,
+    `text` takes the CTC reading; the span stays flagged (⟦decoder|ctc⟧ in `marked`) with pick="ctc".
+    On Latin text the decoder's language prior can swap a word for a likelier one ("capable" for "equitable");
+    the CTC head reads what is drawn. On the public pages CTC was right in 72% of such spans, the decoder in
+    25%; on Chinese spans it is the other way round (decoder 88%), so those keep the decoder."""
+    if "latin" in OFF:
+        return r
+    text, shift = r["text"], 0
+    for sp in sorted(r["uncertain"], key=lambda x: x["start"]):
+        sp["start"] += shift; sp["end"] += shift
+        raw = sp.get("ctc_raw")
+        if raw and sp["ctc"] and (sp["llm"] + sp["ctc"]).isascii():
+            text = text[:sp["start"]] + raw + text[sp["end"]:]
+            shift += len(raw) - (sp["end"] - sp["start"])
+            sp["end"] = sp["start"] + len(raw); sp["pick"] = "ctc"
+    r["text"] = text
+    return r
 
 
 def mark(text, spans):
@@ -221,9 +253,9 @@ def read_lines(model, images, vertical, charset):
     llm = llm_read(model, images, "text", [len(t) for t, _ in ctc])
     out = []
     for (ct, cf), (lt, info) in zip(ctc, llm):
-        if lt.strip() in NO_TEXT:                          # the decoder's answer for an empty crop
+        if lt.strip() in NO_TEXT:
             lt = ""
-        r = cross_check(lt, ct, cf)
+        r = prefer_ctc_latin(cross_check(lt, ct, cf))
         r.update(stop=info["stop"], min_prob=min(info["probs"], default=1.0))
         if info["stop"] != "eos" and ct:                   # the decoder ran away on this line: keep the
             r.update(text=ct, llm_text=lt, fallback="ctc",    # CTC reading, flagged as a whole
@@ -379,6 +411,75 @@ def erase_rules(img, frac=0.08):
     return out
 
 
+def find_leaders(img, min_run=8, max_cv=0.4):
+    """Dot leaders (the '.......' between a table-of-contents entry and its page number): runs of >= min_run
+    small solid dots on one row, regularly spaced, with no other ink between them.
+    Returns (runs, mask): runs = [dict(x0, y0, x1, y1, n)], mask = the dots' pixels."""
+    g = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+    ink = (g < 160).astype(np.uint8)
+    n, lab, st, cen = cv2.connectedComponentsWithStats(ink, 8)
+    if n <= min_run:
+        return [], None
+    tall = st[1:, cv2.CC_STAT_HEIGHT][st[1:, cv2.CC_STAT_HEIGHT] >= max(8, img.shape[0] // 275)]
+    ch = float(np.median(tall)) if len(tall) else 20.0             # text height
+    lim = max(3.0, 0.4 * ch)
+    dots = [k for k in range(1, n) if st[k, 2] <= lim and st[k, 3] <= lim
+            and st[k, 2] <= 2.5 * st[k, 3] and st[k, 3] <= 2.5 * st[k, 2]
+            and st[k, cv2.CC_STAT_AREA] >= 0.5 * st[k, 2] * st[k, 3]]
+
+    def between(a, b):
+        y0 = int(min(st[a, 1], st[b, 1])); y1 = int(max(st[a, 1] + st[a, 3], st[b, 1] + st[b, 3]))
+        x0 = int(st[a, 0] + st[a, 2]); x1 = int(st[b, 0])
+        return x1 > x0 and ink[y0:y1, x0:x1].any()
+    rows = []
+    for k in sorted(dots, key=lambda k: cen[k, 1]):
+        if rows and abs(cen[k, 1] - rows[-1][0]) <= max(2.0, 0.6 * lim):
+            r = rows[-1]; r[1].append(k); r[0] += (cen[k, 1] - r[0]) / len(r[1])
+        else:
+            rows.append([cen[k, 1], [k]])
+    runs, ids = [], []
+    for _, ks in rows:
+        ks.sort(key=lambda k: st[k, 0])
+        run = [ks[0]]
+        for k in ks[1:] + [None]:
+            gap = None if k is None else st[k, 0] - (st[run[-1], 0] + st[run[-1], 2])
+            if k is not None and 0 < gap <= 1.2 * ch and not between(run[-1], k):
+                run.append(k); continue
+            if len(run) >= min_run:
+                gaps = np.diff([st[j, 0] for j in run]).astype(float)
+                sz = np.array([st[j, 3] for j in run], float)
+                if gaps.std() <= max_cv * gaps.mean() and sz.std() <= 0.3 * sz.mean():
+                    runs.append(dict(x0=int(st[run[0], 0]), x1=int(st[run[-1], 0] + st[run[-1], 2]),
+                                     y0=int(min(st[j, 1] for j in run)), y1=int(max(st[j, 1] + st[j, 3] for j in run)),
+                                     n=len(run)))
+                    ids += run
+            run = [k] if k is not None else []
+    return runs, (np.isin(lab, ids) if ids else None)
+
+
+def _ink_cols(crop):
+    g = crop.min(axis=2) if crop.ndim == 3 else crop
+    cols = np.flatnonzero((g < 160).any(axis=0))
+    return (int(cols[0]), int(cols[-1]) + 1) if len(cols) else None
+
+
+def _join_parts(parts, dots):
+    """One line read in pieces around a dot leader: entry + '.' * dots + page number."""
+    text, unc, stops, agr = "", [], [], []
+    for side, p in parts:
+        if side == "R":
+            text += "." * dots
+        off = len(text)
+        unc += [dict(sp, start=sp["start"] + off, end=sp["end"] + off) for sp in p["uncertain"]]
+        text += p["text"]; stops.append(p["stop"]); agr.append(p["agreement"])
+        if side == "L" and len(parts) == 1:
+            text += "." * dots
+    out = dict(parts[0][1])
+    out.update(text=text, uncertain=unc, agreement=min(agr), leader_dots=dots,
+               stop="loop" if "loop" in stops else "cap" if "cap" in stops else "eos")
+    return out
+
+
 def read_page_lines(model, image, charset, pad=4, min_line_ratio=2.5):
     """Layout-free page reading: classical block and line detection on the ORIGINAL resolution, then every
     line is read by the decoder and the CTC head and cross-checked. No long decoder output, so no loops.
@@ -388,17 +489,41 @@ def read_page_lines(model, image, charset, pad=4, min_line_ratio=2.5):
     H, W = image.shape[:2]
     original = image
     image = erase_rules(image)                             # table / form rules would split cells into columns
-    blocks, crops, owner, vert = [], [], [], []
-    for X0, Y0, X1, Y1 in find_blocks(image):
+    # Dot leaders: the lines are found with each leader drawn as a solid bar (so an entry and its page number
+    # stay one line), then read without the dots, entry and page number apart; the dots are counted, not read.
+    runs, dots_mask = find_leaders(image) if "leaders" not in OFF else ([], None)
+    seg = image
+    if runs:
+        image = image.copy(); image[dots_mask] = 255
+        seg = image.copy()
+        for r in runs:
+            seg[r["y0"]:r["y1"], r["x0"]:r["x1"]] = 0
+    blocks, crops, owner, vert, plan = [], [], [], [], []
+    for X0, Y0, X1, Y1 in find_blocks(seg):
         X0, Y0, X1, Y1 = max(0, X0 - pad), max(0, Y0 - pad), min(W, X1 + pad), min(H, Y1 + pad)
         crop = image[Y0:Y1, X0:X1]
-        v, boxes = split_lines(crop)
+        v, boxes = split_lines(seg[Y0:Y1, X0:X1])
         blk = dict(bbox=T.norm_bbox([X0, Y0, X1, Y1], W, H), lines=[])
         for b in boxes:
             if b[2] - b[0] < 6 or b[3] - b[1] < 6:
                 continue
-            crops.append(crop[b[1]:b[3], b[0]:b[2]]); vert.append(v); owner.append(len(blocks))
-            blk["lines"].append(dict(bbox=T.norm_bbox([X0 + b[0], Y0 + b[1], X0 + b[2], Y0 + b[3]], W, H), vertical=v))
+            lx0, ly0, lx1, ly1 = X0 + b[0], Y0 + b[1], X0 + b[2], Y0 + b[3]
+            lead = None if v else next((r for r in runs if ly0 <= (r["y0"] + r["y1"]) / 2 <= ly1
+                                        and r["x0"] >= lx0 - 2 and r["x1"] <= lx1 + 2), None)
+            pieces = []
+            if lead:
+                for side, a, z in (("L", lx0, lead["x0"]), ("R", lead["x1"], lx1)):
+                    c = image[ly0:ly1, a:z] if z > a else None
+                    cols = _ink_cols(c) if c is not None and c.size else None
+                    if cols:
+                        pieces.append((side, c[:, max(0, cols[0] - 4):cols[1] + 4]))
+            else:
+                pieces.append(("", crop[b[1]:b[3], b[0]:b[2]]))
+            idx = []
+            for side, c in pieces:
+                idx.append((side, len(crops))); crops.append(c); vert.append(v); owner.append(len(blocks))
+            plan.append((len(blocks), len(blk["lines"]), idx, lead["n"] if lead else 0))
+            blk["lines"].append(dict(bbox=T.norm_bbox([lx0, ly0, lx1, ly1], W, H), vertical=v))
         blocks.append(blk)
     # The classical splitter is built for typeset text. When most "lines" it finds are short, near-square
     # pieces (handwriting split character by character, form fields), reading them one by one loses the order
@@ -412,10 +537,15 @@ def read_page_lines(model, image, charset, pad=4, min_line_ratio=2.5):
         return dict(blocks=[dict(bbox=[0, 0, 999, 999], lines=[dict(bbox=[0, 0, 999, 999], text=text, uncertain=[],
                     stop=info["stop"], vertical=False)])], text=text, marked=text, fallback="text")
     if crops:
-        cursor = {}
-        for k, res in zip(owner, read_lines(model, crops, vert, charset)):
-            j = cursor.get(k, 0); cursor[k] = j + 1
-            blocks[k]["lines"][j].update(res)
+        res = read_lines(model, crops, vert, charset)
+        for k, j, idx, ndots in plan:
+            parts = [(side, res[i]) for side, i in idx]
+            if not parts:                                  # a leader with nothing around it
+                blocks[k]["lines"][j].update(text="." * ndots, uncertain=[], stop="eos", agreement=1.0)
+            elif ndots:
+                blocks[k]["lines"][j].update(_join_parts(parts, ndots))
+            else:
+                blocks[k]["lines"][j].update(parts[0][1])
     blocks = [b for b in blocks if b["lines"]]
     text = "\n\n".join("\n".join(l["text"] for l in b["lines"]) for b in blocks)
     marked = "\n\n".join("\n".join(mark(l["text"], l["uncertain"]) for l in b["lines"]) for b in blocks)
@@ -432,3 +562,167 @@ def to_markdown(page):
             body = r["text"]
         out.append(("## " if r["type"] == "heading" else "") + body)
     return "\n\n".join(out)
+
+
+# --------------------------------------------------------------------------- #
+# markdown, regions and form fields built on the checked line readings
+# --------------------------------------------------------------------------- #
+import re as _re
+_HEAD = _re.compile(r"^(第[一二三四五六七八九十百零〇0-9]{1,4}[章節編篇條]|[一二三四五六七八九十]{1,3}、|[0-9]{1,2}(\.[0-9]{1,2}){0,2}\.?\s|[A-Z]\.\s|Appendix\b)")
+
+
+def _flat_lines(p, H):
+    out = []
+    for b in p["blocks"]:
+        for l in b["lines"]:
+            if (l.get("text") or "").strip():
+                x0, y0, x1, y1 = l["bbox"]
+                out.append(dict(l, _h=(y1 - y0) / 999 * H, _y0=y0 / 999 * H, _y1=y1 / 999 * H))
+    return out
+
+
+def _join(a, b):
+    if not a:
+        return b
+    if a.endswith("-") and b[:1].islower():
+        return a[:-1] + b
+    return a + (" " if a[-1:].isascii() and a[-1:].isalnum() and b[:1].isascii() and b[:1].isalnum() else "") + b
+
+
+def page_paragraphs(p, H):
+    """Group the checked lines into headings and paragraphs: a heading is a line clearly taller than the body
+    text (title) or a short line starting with a section number (一、 / 1. / 第一章); a paragraph ends at a
+    heading or at a vertical gap larger than the body line height."""
+    lines = _flat_lines(p, H)
+    if not lines:
+        return []
+    body = float(np.median([l["_h"] for l in lines]))
+    paras, cur, prev = [], None, None
+    for l in lines:
+        t = l["text"].strip()
+        tall = l["_h"] >= 1.3 * body
+        numbered = len(t) <= 40 and bool(_HEAD.match(t)) and not t.endswith(("。", "，", ",", ";", "；"))
+        if tall or numbered:
+            paras.append(dict(type="heading", level=1 if tall else 2, lines=[l])); cur = None
+        else:
+            gap = l["_y0"] - prev["_y1"] if prev is not None else 0
+            same_row = prev is not None and l["_y0"] < prev["_y1"] - 0.3 * body      # side by side (label | value)
+            if cur is None or gap > 1.0 * body or l["_y0"] < prev["_y0"] or same_row:
+                cur = dict(type="paragraph", lines=[]); paras.append(cur)
+            cur["lines"].append(l)
+        prev = l
+    for q in paras:
+        q["text"] = ""
+        q["marked"] = ""
+        for l in q["lines"]:
+            q["text"] = _join(q["text"], l["text"].strip())
+            q["marked"] = _join(q["marked"], mark(l["text"], l.get("uncertain") or []).strip())
+        xs = [l["bbox"] for l in q["lines"]]
+        q["bbox"] = [min(b[0] for b in xs), min(b[1] for b in xs), max(b[2] for b in xs), max(b[3] for b in xs)]
+    return paras
+
+
+def page_markdown(p, H):
+    """Markdown from the checked lines. Pieces side by side on one row (a form's label and its value) are
+    written on one line, "label：value"."""
+    out, out_m, prev = [], [], None
+    for q in page_paragraphs(p, H):
+        b = q["bbox"]
+        if prev is not None and q["type"] == "paragraph" and prev["type"] == "paragraph" and \
+                min(b[3], prev["bbox"][3]) - max(b[1], prev["bbox"][1]) > 0.5 * min(b[3] - b[1], prev["bbox"][3] - prev["bbox"][1]):
+            sep = "：" if len(prev["text"]) <= 8 and not prev["text"].endswith(("：", ":")) else " "
+            out[-1] += sep + q["text"]; out_m[-1] += sep + q["marked"]
+            prev = dict(q, bbox=[min(b[0], prev["bbox"][0]), min(b[1], prev["bbox"][1]), max(b[2], prev["bbox"][2]), max(b[3], prev["bbox"][3])])
+            continue
+        h = "#" * q.get("level", 0) + " " if q["type"] == "heading" else ""
+        out.append(h + q["text"]); out_m.append(h + q["marked"]); prev = q
+    return "\n\n".join(out), "\n\n".join(out_m)
+
+
+def page_regions(p, H):
+    """Regions in the json task's schema, from the checked lines (bbox 0..999; source is not judged here)."""
+    regs = [dict(type=q["type"], source="unknown", bbox=[int(v) for v in q["bbox"]], text=q["text"])
+            for q in page_paragraphs(p, H)]
+    for r in regs:
+        x0, y0, x1, y1 = r["bbox"]
+        r["bbox"] = [min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)]
+    return T.dump({"schema_version": T.SCHEMA_VERSION, "regions": regs})
+
+
+def read_kv_checked(model, image, charset):
+    """Form fields: the model's field structure, every value checked against the page read line by line
+    (decoder + CTC on each line). A value found in a checked line is confirmed; one that is not is flagged
+    (⟦value|?⟧ in `marked`) and left as the model read it. source is set to "unknown": the model's
+    handwritten/printed label was wrong on the demo form and no simple rule was checked to be reliable."""
+    raw, info = llm_read(model, [image], "kv")[0]
+    obj, status = T.parse_structured("kv", raw)
+    if obj is None:
+        return dict(text=raw, stop=info["stop"], status=status, checks=[])
+    p = read_page_lines(model, image, charset)
+    lines = [_norm(l.get("text") or "") for b in p["blocks"] for l in b["lines"]]
+    page = "".join(lines)
+    checks = []
+    for f in obj["fields"]:
+        v = _norm(f["value"])
+        if not v:
+            st = "empty"
+        elif v in page or any(v in ln or (ln and Levenshtein.distance(v, ln) <= len(v) // 6) for ln in lines):
+            st = "confirmed"
+        else:
+            st = "flagged"
+        checks.append(dict(key=f["key"], value=f["value"], model_source=f["source"], status=st))
+        f["source"] = "unknown"
+    marked = dict(obj, fields=[dict(f, value=f["value"] if c["status"] != "flagged" else f"⟦{f['value']}|?⟧")
+                               for f, c in zip(obj["fields"], checks)])
+    return dict(text=T.dump(obj), marked=T.dump(marked), stop=info["stop"], status=status, checks=checks)
+
+
+_FIELD_Q = _re.compile(r"(欄|寫了|填了|填寫|是什麼|是多少|多少|哪)")
+
+
+def ask_field(model, image, charset, question):
+    """A question about a form field ("備註欄寫了什麼？") is answered from the checked form fields; None if
+    the question names no field."""
+    if not _FIELD_Q.search(question):
+        return None
+    kv = read_kv_checked(model, image, charset)
+    obj, _ = T.parse_structured("kv", kv["text"])
+    if obj is None:
+        return None
+    hits = [f for f in obj["fields"] if len(f["key"]) >= 2 and f["key"] in question]
+    if not hits:
+        return None
+    f = max(hits, key=lambda f: len(f["key"]))
+    c = next(c for c in kv["checks"] if c["key"] == f["key"])
+    return dict(text=f["value"] or "（空白）", stop="eos", field=f["key"], check=c["status"])
+
+
+def is_document(image):
+    """Paper-like: mostly near-white, low-saturation pixels (a scanned or photographed form or page, not a
+    shop sign or street photo)."""
+    small = cv2.resize(image, (256, max(1, int(256 * image.shape[0] / image.shape[1]))), interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(small, cv2.COLOR_RGB2HSV)
+    light = (hsv[..., 2] >= 190) & (hsv[..., 1] <= 40)
+    return float(light.mean()) >= 0.6
+
+
+def text_with_line_check(model, image, charset, min_missing=0.15, min_chars=3):
+    """Default text task. The whole-image reading is kept, except on a small paper-like image (form, note)
+    where the line-by-line CTC readings hold a clear share of characters the whole reading left out
+    (handwritten values on a printed form): then the checked line-by-line reading is used."""
+    (text, info), = llm_read(model, [image], "text")
+    out = dict(text=text, stop=info["stop"])
+    if "textcheck" in OFF or max(image.shape[:2]) > D.MAX_SIDE or not is_document(image):
+        return out
+    p = read_page_lines(model, image, charset)
+    if p.get("fallback"):
+        return out
+    from collections import Counter
+    have = Counter(_norm(text))
+    seen = Counter("".join(_norm(l.get("ctc") or "") for b in p["blocks"] for l in b["lines"]))
+    missing = sum((seen - have).values())
+    if missing >= min_chars and missing >= min_missing * max(1, sum(seen.values())):
+        stops = [l.get("stop", "eos") for b in p["blocks"] for l in b["lines"]]
+        return dict(text=p["text"], marked=p["marked"], stop="loop" if "loop" in stops else "cap" if "cap" in stops else "eos",
+                    blocks=p["blocks"], routed="lines", missing_chars=missing)
+    return out

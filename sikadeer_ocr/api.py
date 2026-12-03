@@ -56,7 +56,9 @@ def load(path_or_repo="OpenFormosa/sikadeer-ocr", device=None, dtype=torch.float
 def read(model, charset, image, task="text", line=False, ask=None, page=False):
     """image: RGB uint8 array (H, W, 3).
 
-    task: "text" (line by line) | "markdown" | "json" (blocks with boxes) | "kv" (form fields)
+    task: "text" (whole image; a small paper-like image is checked line by line) | "markdown" (built from the
+        checked lines; the decoder's own Markdown if line finding fails) | "json" (regions from the checked lines)
+        | "kv" (form fields, each value re-read from its box)
     line=True: the image is one text line; a second reader (CTC) checks it and disagreements are marked.
     ask: a free-form instruction instead of a task.
     page=True (or "lines"): whole page, found block by block and line by line at the original resolution,
@@ -65,6 +67,9 @@ def read(model, charset, image, task="text", line=False, ask=None, page=False):
     """
     from . import infer as I
     if ask:
+        hit = I.ask_field(model, image, charset, ask) if "askkv" not in I.OFF else None
+        if hit:
+            return hit
         text, stop = I.ask(model, image, ask, "json")
         return dict(text=text, stop=stop)
     if line:
@@ -80,5 +85,18 @@ def read(model, charset, image, task="text", line=False, ask=None, page=False):
     if page:
         p = I.read_page(model, image, charset)
         return dict(text=I.to_markdown(p), stop=p["layout_stop"], regions=p["regions"], ok=p["ok"])
+    if task == "markdown" and "md" not in I.OFF:
+        p = I.read_page_lines(model, image, charset)
+        if not p.get("fallback"):
+            text, marked = I.page_markdown(p, image.shape[0])
+            return dict(text=text, marked=marked, stop="eos", blocks=p["blocks"])
+    if task == "json" and "json" not in I.OFF:
+        p = I.read_page_lines(model, image, charset)
+        if not p.get("fallback"):
+            return dict(text=I.page_regions(p, image.shape[0]), stop="eos", blocks=p["blocks"])
+    if task == "kv" and "kv" not in I.OFF:
+        return I.read_kv_checked(model, image, charset)
+    if task == "text":
+        return I.text_with_line_check(model, image, charset)
     text, info = I.llm_read(model, [image], task)[0]
     return dict(text=text, stop=info["stop"])

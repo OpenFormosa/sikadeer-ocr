@@ -23,7 +23,7 @@
 - **為什麼圖片不落地，也不用表單上傳。** 瀏覽器把設定和圖片包成一段原始資料送出（4 bytes 長度、JSON 設定、圖片檔），伺服器邊讀邊檢查大小，全部放在記憶體，超過上限就中斷。不用 multipart 表單，是因為 Starlette 會把超過 1 MB 的上傳檔先寫進暫存檔。圖片在記憶體裡解碼，交給模型行程後，伺服器這端就不留副本；模型讀完也不留。
 - **辨識結果和圖片分開處理。** 圖片用完即丟。辨識結果在記憶體多留 10 分鐘，讓人切到別的 App 回來還看得到，之後自動刪除。限流用的 IP 計數在記憶體留 1 小時。服務重啟時全部清空。
 - **log 不寫 IP。** `server.py` 關掉存取紀錄，`start.sh` 加了 `--no-access-log --no-proxy-headers --log-level warning`。`tests/no_disk_writes.py` 會檢查。
-- **GPU 編譯快取不落地。** `CUDA_CACHE_DISABLE=1`、`USE_PYTORCH_KERNEL_CACHE=0`，Triton 的快取放在 `/dev/shm`（記憶體）。
+- **GPU 編譯快取盡量不落地。** `CUDA_CACHE_DISABLE=1`、`USE_PYTORCH_KERNEL_CACHE=0`。Triton 的快取放在 `/dev/shm`（記憶體）。有些主機的 `/dev/shm` 不能執行程式（noexec），這時 Triton 改用預設的 `~/.triton`。那裡只有編譯好的 GPU 程式，沒有圖片或結果。每個模型行程啟動時會先用範例圖把四種模式各跑一次，第一位訪客進來前就編譯好了。
 - **機器人驗證交給 Cloudflare（Turnstile 預先通關）。** 和 ASR 試用頁相同，見下面的 Cloudflare 設定。
 - **沒有「幫忙修正」。** ASR 試用頁可以送修正，OCR 不做：照片常含個人資料，我們不收任何圖片。讀錯的地方請在 GitHub issue 用文字描述。
 

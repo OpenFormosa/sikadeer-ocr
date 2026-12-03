@@ -312,7 +312,8 @@ footer a{color:var(--prose)}
   // ⟦decoder|checker⟧ -> a highlighted mark; the plain text keeps the decoder's reading.
   function renderMarked(s) {
     let n = 0;
-    const html = esc(s).replace(/⟦([^|⟧]*)\|([^⟧]*)⟧/g, (_, a, b) => { n++; return '<mark title="另一個辨識器讀成「' + b + '」">' + (a || '∅') + '｜' + (b || '∅') + '</mark>'; });
+    const html = esc(s).replace(/⟦([^|⟧]*)\|([^⟧]*)⟧/g, (_, a, b) => { n++; return b === '?' ? '<mark title="重新核對時對不上，請對照原圖">' + (a || '∅') + '？</mark>'
+      : '<mark title="另一個辨識器讀成「' + b + '」">' + (a || '∅') + '｜' + (b || '∅') + '</mark>'; });
     return {html, n};
   }
   function pretty(text) { try { return JSON.stringify(JSON.parse(text), null, 1); } catch (e) { return text; } }
@@ -329,8 +330,9 @@ footer a{color:var(--prose)}
       $('restitle').textContent = mode === 'ask' ? '回答' : mode === 'form' ? '表單欄位（JSON）' : '辨識結果';
       $('restext').classList.toggle('mono', mode === 'form');
       $('flags').hidden = true;
-      if (mode === 'page' && m.marked) {
-        const r = renderMarked(m.marked);
+      const marked = mode === 'page' ? m.marked : mode === 'form' && (m.text || '').includes('⟦') ? pretty(m.text) : '';
+      if (marked) {
+        const r = renderMarked(marked);
         $('restext').innerHTML = r.html || '（沒有讀到文字）';
         $('flags').textContent = r.n ? '有 ' + r.n + ' 處兩個辨識器意見不同，已用紅字標出，請對照原圖確認。' : '兩個辨識器的讀法完全一致。';
         $('flags').hidden = false;

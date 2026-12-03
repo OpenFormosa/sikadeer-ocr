@@ -51,7 +51,26 @@ HERE = Path(__file__).resolve().parent
 # Compiled GPU kernels would be cached as files; keep them in memory (see the BlackBear-ASR demo README).
 os.environ.setdefault('CUDA_CACHE_DISABLE', '1')
 os.environ.setdefault('USE_PYTORCH_KERNEL_CACHE', '0')
-os.environ.setdefault('TRITON_CACHE_DIR', '/dev/shm/sikadeer-triton')   # tmpfs: Triton kernels never touch the disk
+
+
+def _triton_cache_dir() -> None:
+    """Put Triton's compiled kernels in /dev/shm (memory) when it allows running code from it.
+
+    Some hosts mount /dev/shm noexec; Triton then cannot load its kernels from there and every request fails.
+    On such hosts Triton keeps its default cache (~/.triton). It holds compiled GPU code only, never an image or
+    a result, and the warm-up in each model process compiles the kernels before the first visitor arrives.
+    """
+    if 'TRITON_CACHE_DIR' in os.environ:
+        return
+    try:
+        noexec = bool(os.statvfs('/dev/shm').f_flag & os.ST_NOEXEC)
+    except (OSError, AttributeError):
+        noexec = True
+    if not noexec:
+        os.environ['TRITON_CACHE_DIR'] = '/dev/shm/sikadeer-triton'
+
+
+_triton_cache_dir()
 
 
 def _env(name: str, default: str) -> str:
@@ -125,6 +144,19 @@ def run_model(model, charset, rgb, mode: str, params: dict) -> dict:
     return {'text': r['text']}
 
 
+def warm_up(model, charset, max_side: int) -> None:
+    """Run every mode once on the bundled samples, so GPU kernels are compiled before the first visitor."""
+    if os.environ.get('OCR_WARMUP', '1') == '0':
+        return
+    examples = HERE.parent.parent / 'examples'
+    for name, mode in (('handwriting_phone.jpg', 'photo'), ('synthetic_printed_page.jpg', 'page'),
+                       ('synthetic_form.jpg', 'form'), ('synthetic_form.jpg', 'ask')):
+        try:
+            run_model(model, charset, decode((examples / name).read_bytes(), max_side), mode, {'question': '電話'})
+        except Exception:
+            pass
+
+
 def worker_main(idx: int, tasks, results, model_path: str, fake: bool, max_side: int) -> None:
     """One model copy. Reads (job_id, mode, image_bytes, params); answers ('done' | 'error', idx, job_id, result, seconds)."""
     _die_with_parent()
@@ -134,6 +166,7 @@ def worker_main(idx: int, tasks, results, model_path: str, fake: bool, max_side:
         from sikadeer_ocr import load
         model, charset = load(model_path, device='cuda')
         torch.set_grad_enabled(False)
+        warm_up(model, charset, max_side)
     results.put(('ready', idx, None, None, 0.))
     while True:
         item = tasks.get()

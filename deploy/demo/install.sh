@@ -49,7 +49,7 @@ as_app git -C "$APP/src" log -1 --oneline
 say "Python environment"
 [ -x "$APP/venv/bin/python" ] || as_app uv venv -q --python 3.12 "$APP/venv"
 as_app uv pip install -q --python "$APP/venv/bin/python" torch==2.11.0 --index-url https://download.pytorch.org/whl/cu130
-as_app uv pip install -q --python "$APP/venv/bin/python" -e "$APP/src" fastapi "uvicorn[standard]" httpx
+as_app uv pip install -q --python "$APP/venv/bin/python" -e "$APP/src" einops transformers==5.25.1 tokenizers==0.23.3 safetensors==0.8.0 huggingface_hub==2.5.0 fastapi==0.165.0 "uvicorn[standard]==0.55.0" httpx
 # Barbet's Mamba2 layers need the mamba_ssm Triton kernels. The BlackBear-ASR demo vendors them (pure Triton, no
 # compiler needed). Copy them from that demo when it is on this host, else fetch just that folder from GitHub.
 VENDOR="$APP/third_party/mamba_ssm_triton"
