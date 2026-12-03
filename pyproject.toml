@@ -1,0 +1,16 @@
+[project]
+name = "sikadeer-ocr"
+version = "1.0.0"
+description = "SikaDeer-OCR: Traditional Chinese handwriting and print OCR (OpenFormosa)"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dependencies = ["torch>=2.4", "transformers>=4.50", "tokenizers>=0.21", "safetensors", "huggingface_hub", "numpy",
+                "opencv-python-headless", "pillow", "rapidfuzz", "jsonschema"]
+
+[project.optional-dependencies]
+gpu = ["mamba-ssm", "causal-conv1d"]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["sikadeer_ocr"]

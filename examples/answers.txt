@@ -1,0 +1,4 @@
+handwriting_line.jpg	王小明明天下午三點到臺北車站
+handwriting_phone.jpg	電話：0912-345-678
+synthetic_form.jpg	姓名 王小明 / 電話 0912-345-678 / 出生日期 2001/01/01 / 參加人數 2 / 想參加的活動 淨灘、植樹 / 備註 需要素食餐點
+synthetic_printed_page.jpg	開放原始碼的臺灣文字辨識 / 這是一頁合成的範例文件，用來展示 SikaDeer-OCR 如何把印刷文件轉成 Markdown。文中的內容皆為虛構，不對應任何真實的人、事或機構。 / 一、使用方式 …（全文見圖）
