@@ -79,8 +79,8 @@
 
 沿用 ASR 試用頁的 Turnstile 小工具與防火牆規則，只要把 `ocr.openformosa.com` 加進去：
 
-- **Turnstile**：在「BlackBear-ASR demo」小工具的主機名稱加上 `ocr.openformosa.com`，或另建一個小工具（同樣開預先通關）。把 site key 填進 `/etc/sikadeer-demo.env`。
-- **WAF**：把現有規則的條件改成「主機是 `asr.openformosa.com` 或 `ocr.openformosa.com`，且路徑是 `/api/jobs`、方法是 POST」→ Managed Challenge。
+- **Turnstile**：另建一個小工具，主機名稱填 `ocr.openformosa.com`，開預先通關。把 site key 填進 `/etc/sikadeer-demo.env`。
+- **WAF**：另加一條自訂規則「主機是 `ocr.openformosa.com`，路徑是 `/api/jobs`，方法是 POST」→ Managed Challenge。
 - **限流**：免費方案只能有 1 條規則，同樣把主機條件加上 `ocr.openformosa.com`。
 
 ## 容器重開之後
