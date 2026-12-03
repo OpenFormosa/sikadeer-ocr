@@ -102,7 +102,7 @@ SikaDeer-OCR 的大小不到對方的二十分之一，一般的顯示卡就跑�
 
 ## 怎麼開始
 
-- **只想試試看：** 打開 [線上試用](https://huggingface.co/spaces/voidful/SikaDeer-OCR-Demo)，上傳一張照片。請不要上傳含真實個人資料的圖。
+- **只想試試看：** 打開 [線上試用](https://ocr.openformosa.com/)，上傳一張照片。請不要上傳含真實個人資料的圖。
 - **想在自己的電腦上用：** 照 [教學 1](tutorials/01-install.md) 安裝，10 分鐘內可以讀出第一張圖。
 - **想讓它更會讀你的表單：** 見 [教學 5：微調](tutorials/05-finetune.md)。
 

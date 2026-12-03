@@ -9,7 +9,7 @@ SikaDeer-OCR 是讀得懂臺灣手寫字與印刷文件的開源文字辨識模�
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-0b6b50?style=flat-square" alt="License: Apache 2.0"></a>
   <a href="https://huggingface.co/OpenFormosa/sikadeer-ocr"><img src="https://img.shields.io/badge/Hugging%20Face-model-154f83?style=flat-square" alt="Hugging Face"></a>
-  <a href="https://huggingface.co/spaces/voidful/SikaDeer-OCR-Demo"><img src="https://img.shields.io/badge/demo-try%20it-c64332?style=flat-square" alt="Demo"></a>
+  <a href="https://ocr.openformosa.com/"><img src="https://img.shields.io/badge/demo-try%20it-c64332?style=flat-square" alt="Demo"></a>
   <img src="https://img.shields.io/badge/python-3.10%E2%80%933.13-64584c?style=flat-square" alt="Python 3.10 to 3.13">
   <a href="https://discord.gg/N4YnrjjcW7"><img src="https://img.shields.io/badge/Discord-join-17120d?style=flat-square" alt="Discord"></a>
 </p>
@@ -17,7 +17,7 @@ SikaDeer-OCR 是讀得懂臺灣手寫字與印刷文件的開源文字辨識模�
 <p align="center"><b>繁體中文</b> · <a href="README.en.md">English</a></p>
 
 <p align="center">
-  <a href="https://huggingface.co/spaces/voidful/SikaDeer-OCR-Demo">線上試用</a> · <a href="https://huggingface.co/OpenFormosa/sikadeer-ocr">模型</a> · <a href="docs/">文件</a> · <a href="https://openformosa.com/community/">社群</a>
+  <a href="https://ocr.openformosa.com/">線上試用</a> · <a href="https://huggingface.co/OpenFormosa/sikadeer-ocr">模型</a> · <a href="docs/">文件</a> · <a href="https://openformosa.com/community/">社群</a>
 </p>
 
 ## 為什麼做這個
