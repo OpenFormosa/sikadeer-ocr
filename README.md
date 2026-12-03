@@ -4,7 +4,7 @@
 
 # SikaDeer-OCR
 
-SikaDeer-OCR 是讀得懂臺灣手寫字與印刷文件的開源文字辨識模型，給需要把紙本表單、筆記與文件變成資料的人使用。它只有 12 億參數，在 30 份真人手寫表單上，欄位完全正確的比例是 84.6 %，和大它 20 倍以上的通用模型（85.9 %）差不多 [待確認]。
+SikaDeer-OCR 是讀得懂臺灣手寫字與印刷文件的開源文字辨識模型，給需要把紙本表單、筆記與文件變成資料的人使用。它只有 12 億參數，在 30 份真人手寫表單上，欄位完全正確的比例是 84.6 %，和大它 20 倍以上的通用模型（Qwen3.8-27B，85.9 %）差不多。
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-0b6b50?style=flat-square" alt="License: Apache 2.0"></a>
@@ -113,7 +113,7 @@ python scripts/ocr.py a.jpg b.jpg c.jpg --out results.json
 
 | 系統 | 參數量 | 手寫表單欄位完全正確 ↑ |
 | --- | ---: | ---: |
-| Qwen3.8-27B [待確認] | 27B | 85.9 % |
+| Qwen3.8-27B | 27B | 85.9 % |
 | **SikaDeer-OCR** | **1.2B** | **84.6 %** |
 | Qwen3.5-4B | 4B | 78.7 % |
 | Chandra OCR 2 | 5.3B | 73.6 % |
