@@ -75,9 +75,9 @@ def read(model, charset, image, task="text", line=False, ask=None, page=False):
     # A large image read as plain text is read line by line: shrinking a whole page to the model's input size
     # makes printed characters too small, and one long output can loop (public test: 21.4% -> 7.9% CER).
     if task == "text" and not page and max(image.shape[:2]) > 1.25 * D.MAX_SIDE:
-        page = "auto"
+        page = "lines"
     if page and page != "layout":
-        p = I.read_page_lines(model, image, charset, any_size_fallback=page == "auto")
+        p = I.read_page_lines(model, image, charset)
         stops = [l.get("stop", "eos") for b in p["blocks"] for l in b["lines"]]
         stop = "loop" if "loop" in stops else "cap" if "cap" in stops else "eos"   # worst line decides
         return dict(text=p["text"], marked=p["marked"], stop=stop, blocks=p["blocks"], regions=p["blocks"], ok=True,
