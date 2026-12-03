@@ -149,8 +149,10 @@ def warm_up(model, charset, max_side: int) -> None:
     if os.environ.get('OCR_WARMUP', '1') == '0':
         return
     examples = HERE.parent.parent / 'examples'
-    for name, mode in (('handwriting_phone.jpg', 'photo'), ('synthetic_printed_page.jpg', 'page'),
-                       ('synthetic_form.jpg', 'form'), ('synthetic_form.jpg', 'ask')):
+    for name, mode in (('handwriting_phone.jpg', 'photo'), ('synthetic_printed_page.jpg', 'photo'),
+                       ('synthetic_printed_page.jpg', 'page'), ('synthetic_form.jpg', 'page'),
+                       ('synthetic_form.jpg', 'form'), ('synthetic_printed_page.jpg', 'form'),
+                       ('synthetic_form.jpg', 'ask')):
         try:
             run_model(model, charset, decode((examples / name).read_bytes(), max_side), mode, {'question': '電話'})
         except Exception:
@@ -164,7 +166,7 @@ def worker_main(idx: int, tasks, results, model_path: str, fake: bool, max_side:
     if not fake:
         import torch
         from sikadeer_ocr import load
-        model, charset = load(model_path, device='cuda')
+        model, charset = load(model_path, device='cuda', dtype=torch.bfloat16)   # the published numbers are BF16; FP32 doubles the memory
         torch.set_grad_enabled(False)
         warm_up(model, charset, max_side)
     results.put(('ready', idx, None, None, 0.))
