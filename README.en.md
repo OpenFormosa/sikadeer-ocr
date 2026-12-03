@@ -159,6 +159,8 @@ The model weights are also released under the Apache License 2.0.
 
 Compute and research support for this project come from Taipei-1, NTU Speech Lab and NTU SPML Lab. Thanks to everyone who opened an issue, sent a PR or joined the discussion.
 
+The full list of acknowledgements is on the [OpenFormosa website](https://openformosa.com/community/#thanks).
+
 ## Citation
 
 ```bibtex
