@@ -149,14 +149,14 @@ def warm_up(model, charset, max_side: int) -> None:
     if os.environ.get('OCR_WARMUP', '1') == '0':
         return
     examples = HERE.parent.parent / 'examples'
-    for name, mode in (('handwriting_phone.jpg', 'photo'), ('synthetic_printed_page.jpg', 'photo'),
-                       ('synthetic_printed_page.jpg', 'page'), ('synthetic_form.jpg', 'page'),
-                       ('synthetic_form.jpg', 'form'), ('synthetic_printed_page.jpg', 'form'),
-                       ('synthetic_form.jpg', 'ask')):
-        try:
-            run_model(model, charset, decode((examples / name).read_bytes(), max_side), mode, {'question': '電話'})
-        except Exception:
-            pass
+    # every sample in every mode: Triton compiles one kernel per input shape, and fewer pairs left some for visitors
+    for name in ('handwriting_phone.jpg', 'handwriting_line.jpg', 'synthetic_form.jpg', 'synthetic_printed_page.jpg'):
+        rgb = decode((examples / name).read_bytes(), max_side)
+        for mode in ('photo', 'page', 'form', 'ask'):
+            try:
+                run_model(model, charset, rgb, mode, {'question': '電話欄寫了什麼？'})
+            except Exception:
+                pass
 
 
 def worker_main(idx: int, tasks, results, model_path: str, fake: bool, max_side: int) -> None:
