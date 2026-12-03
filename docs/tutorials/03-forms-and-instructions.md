@@ -10,11 +10,11 @@ python scripts/ocr.py form.jpg --task kv
 
 ```json
 {"schema_version":"twocr_v1","title":"社區活動報名表",
- "fields":[{"key":"姓名","value":"王小明","source":"handwritten","bbox":[212,120,480,160]},
-           {"key":"電話","value":"0912-345-678","source":"handwritten","bbox":[212,170,520,210]}]}
+ "fields":[{"key":"姓名","value":"王小明","source":"unknown","bbox":[212,120,480,160]},
+           {"key":"電話","value":"0912-345-678","source":"unknown","bbox":[212,170,520,210]}]}
 ```
 
-- `source`：`handwritten`（手寫）、`printed`（印刷）、`mixed`、`stamp`（印章）、`unknown`。
+- `source`：`handwritten`（手寫）、`printed`（印刷）、`mixed`、`stamp`（印章）、`unknown`。目前的版本判斷不可靠，所以一律輸出 `unknown`。核對不上的值會標成 `⟦值|?⟧`，請對照原圖確認。
 - `bbox`：`[x0, y0, x1, y1]`，0 到 999 的相對座標。乘上圖片寬高再除以 999，就是像素位置。
 
 **為什麼用相對座標：** 同一張表單掃描成不同解析度，座標仍然一樣，後續程式不用改。

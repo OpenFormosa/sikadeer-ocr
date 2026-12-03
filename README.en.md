@@ -119,7 +119,7 @@ python scripts/ocr.py a.jpg b.jpg c.jpg --out results.json
 
 The test set is 30 forms filled in by hand by real people, 13 handwritten fields each. It is internal and not published because it contains personal data. Results on print, vertical text, signs and handwritten digits are in the [model card](https://huggingface.co/OpenFormosa/sikadeer-ocr).
 
-**Public test (reproducible):** 30 pages of Taiwanese laws, character error rate **0.12 %** (page-header logo excluded; 7.9 % with it); 10 pages of US NIST documents, median **8.0 %** (tables of contents are worse; mean 23.8 %). Lines without a cross-check flag have about 0.05 % CER. Test pages and scoring code are in [`eval/`](eval/).
+**Public test (reproducible):** 30 pages of Taiwanese laws, character error rate **0.12 %** (page-header logo excluded; 7.9 % with it); 10 pages of US NIST documents, **6.7 %** (median 3.8 %). Lines without a cross-check flag have about 0.05 % CER. Test pages and scoring code are in [`eval/`](eval/).
 
 ## Documentation
 
@@ -127,14 +127,14 @@ Tutorials and the plain-language usage report are in Traditional Chinese under [
 
 ## Limitations
 
-- Dot leaders in tables of contents make the decoder repeat itself; unseen proper names may be read as similar words (usually flagged).
-- Use `--page` for full printed pages; the default mode, `--task markdown`, `--task json` and `--ask` read the whole image in one pass, so crop large documents first. `--page` is not for signs or photos.
+- Dot leaders in tables of contents are removed before reading and put back after, so the number of dots may differ; unseen proper names may be read as similar words (usually flagged).
+- Use `--page`, `--task markdown` or `--task json` for full printed pages; all three read line by line. The default mode reads the whole image in one pass, so crop large documents first. `--page` is not for signs or photos.
 - Vertical book pages and street photos are weaker than print: about 10 to 17 errors per 100 characters.
 - Miswritten characters are transcribed as written; crossed-out characters are skipped.
 - Tables, seals, signatures and checkboxes are not cross-checked line by line.
-- Free-form instructions are less stable than the fixed tasks. On the sample form, asking for the phone number works, but asking for the notes field returns "(none)".
-- `--task json` and the default mode can miss handwritten values on forms; use `--task kv` or `--page` for forms.
-- The `source` field (handwritten or printed) is not reliable yet; handwritten values are often labeled `printed`.
+- Free-form instructions are less stable than the fixed tasks. A question about a field on a form returns the value checked by `--task kv`.
+- Use `--task kv` for forms; a value that fails the check is marked `⟦value|?⟧`.
+- The `source` field (handwritten or printed) is always `unknown` for now.
 - Not tested on Simplified Chinese, Japanese, long English handwriting or classical texts.
 - Check results by hand before they enter medical, legal, financial or civil records.
 
