@@ -132,7 +132,9 @@ Tutorials and the plain-language usage report are in Traditional Chinese under [
 - Vertical book pages and street photos are weaker than print: about 10 to 17 errors per 100 characters.
 - Miswritten characters are transcribed as written; crossed-out characters are skipped.
 - Tables, seals, signatures and checkboxes are not cross-checked line by line.
-- Free-form instructions are less stable than the fixed tasks.
+- Free-form instructions are less stable than the fixed tasks. On the sample form, asking for the phone number works, but asking for the notes field returns "(none)".
+- `--task json` and the default mode can miss handwritten values on forms; use `--task kv` or `--page` for forms.
+- The `source` field (handwritten or printed) is not reliable yet; handwritten values are often labeled `printed`.
 - Not tested on Simplified Chinese, Japanese, long English handwriting or classical texts.
 - Check results by hand before they enter medical, legal, financial or civil records.
 
