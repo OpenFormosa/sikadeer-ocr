@@ -59,6 +59,8 @@ SikaDeer-OCR 為臺灣的字訓練，並用第二個只看字形的辨識器逐�
 pip install -e ".[gpu]" --no-build-isolation
 ```
 
+我們實測可用的組合是 `torch==2.11.0`（CUDA 13.0）、`mamba-ssm==2.3.2.post1`、`causal-conv1d==1.6.2.post1`。較新的 PyTorch 可能編譯不過 `mamba-ssm`，遇到編譯錯誤時請先裝這組版本。
+
 ## 使用範例
 
 ### 讀出圖上所有文字

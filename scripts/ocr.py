@@ -5,7 +5,7 @@
     python scripts/ocr.py page.png --task markdown           # whole document as Markdown
     python scripts/ocr.py form.jpg --task kv                 # form fields as JSON
     python scripts/ocr.py page.png --task json               # text blocks with boxes as JSON
-    python scripts/ocr.py page.png --page                    # region-first: layout, then every line read and checked
+    python scripts/ocr.py page.png --page                    # whole page, line by line at full resolution, every line checked
     python scripts/ocr.py line.jpg --line                    # one text line, checked by a second reader
     python scripts/ocr.py form.jpg --ask "電話欄寫了什麼？"   # any instruction about the image
     python scripts/ocr.py a.jpg b.jpg --out results.json     # several images, save results
@@ -31,7 +31,8 @@ def main():
     ap.add_argument("--model", default="OpenFormosa/sikadeer-ocr")
     ap.add_argument("--task", default="text", choices=["text", "markdown", "json", "kv"])
     ap.add_argument("--line", action="store_true", help="the image is a single text line (adds a second-reader check)")
-    ap.add_argument("--page", action="store_true", help="region-first reading of a whole page")
+    ap.add_argument("--page", action="store_true", help="whole page: blocks and lines found at full resolution, every line checked")
+    ap.add_argument("--page-layout", action="store_true", help="(experimental) decoder layout pass first, then lines")
     ap.add_argument("--ask", help="a free-form instruction instead of --task")
     ap.add_argument("--device", help="cuda / mps / cpu (default: cuda if available)")
     ap.add_argument("--out", help="save all results to this JSON file")
@@ -46,7 +47,7 @@ def main():
             print(f"== {path}: cannot open", file=sys.stderr)
             continue
         t1 = time.time()
-        r = read(model, charset, cv2.cvtColor(img, cv2.COLOR_BGR2RGB), a.task, a.line, a.ask, a.page)
+        r = read(model, charset, cv2.cvtColor(img, cv2.COLOR_BGR2RGB), a.task, a.line, a.ask, "layout" if a.page_layout else a.page)
         results[path] = r
         note = "" if r["stop"] == "eos" else f" (stopped: {r['stop']})"
         print(f"== {path} [{time.time() - t1:.1f}s]{note}")

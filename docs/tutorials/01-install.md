@@ -23,6 +23,8 @@ huggingface-cli login                                  # 貼上你的 Hugging Fa
 pip install mamba-ssm causal-conv1d --no-build-isolation
 ```
 
+我們實測可用的組合是 `torch==2.11.0`（CUDA 13.0）、`mamba-ssm==2.3.2.post1`、`causal-conv1d==1.6.2.post1`。較新的 PyTorch 可能編譯不過 `mamba-ssm`，遇到編譯錯誤時請先裝這組版本。
+
 **為什麼是選用的：** 解碼器 Barbet 有幾層是 Mamba2。沒有這個元件時，程式會改用純 PyTorch 的寫法，結果一樣，只是比較慢。
 
 ## 3. 讀第一張圖
@@ -31,7 +33,7 @@ pip install mamba-ssm causal-conv1d --no-build-isolation
 python scripts/ocr.py examples/handwriting_line.jpg
 ```
 
-第一次會下載約 2.5 GB 的權重，之後就不用再下載。成功時會看到：
+第一次會下載約 2.5 GB 的權重（BF16），之後就不用再下載。成功時會看到：
 
 ```
 [model loaded on cuda:0 in 12s]

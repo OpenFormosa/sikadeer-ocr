@@ -59,6 +59,8 @@ With an NVIDIA GPU, also install the Mamba kernels (optional; without them every
 pip install -e ".[gpu]" --no-build-isolation
 ```
 
+Tested combination: `torch==2.11.0` (CUDA 13.0), `mamba-ssm==2.3.2.post1`, `causal-conv1d==1.6.2.post1`. Newer PyTorch releases may fail to build `mamba-ssm`; if the build fails, install these versions first.
+
 ## Usage
 
 ### Read all text in an image

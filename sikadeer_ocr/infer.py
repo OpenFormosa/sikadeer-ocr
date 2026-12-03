@@ -209,6 +209,7 @@ def read_page(model, image, charset, margin=0.06):
     """
     img = D.fit(image)
     H, W = img.shape[:2]
+    FH, FW = image.shape[:2]                               # lines are cut from the original resolution
     (raw, info), = llm_read(model, [img], "json")
     obj, status = T.parse_structured("json", raw)
     if obj is None:                                        # layout pass failed: read the page as one block
@@ -221,17 +222,17 @@ def read_page(model, image, charset, margin=0.06):
             continue
         x0, y0, x1, y1 = [v / 999 for v in r["bbox"]]
         mx, my = margin * (x1 - x0) + 4 / W, margin * (y1 - y0) + 4 / H
-        X0, Y0 = int(max(0, x0 - mx) * W), int(max(0, y0 - my) * H)
-        X1, Y1 = int(min(1, x1 + mx) * W), int(min(1, y1 + my) * H)
+        X0, Y0 = int(max(0, x0 - mx) * FW), int(max(0, y0 - my) * FH)
+        X1, Y1 = int(min(1, x1 + mx) * FW), int(min(1, y1 + my) * FH)
         if X1 - X0 < 8 or Y1 - Y0 < 8:
             continue
-        crop = img[Y0:Y1, X0:X1]
+        crop = image[Y0:Y1, X0:X1]
         v, boxes = split_lines(crop)
         for b in boxes:
             if b[2] - b[0] < 6 or b[3] - b[1] < 6:
                 continue
             crops.append(crop[b[1]:b[3], b[0]:b[2]]); vert.append(v); owner.append(len(regions) - 1)
-            r["lines"].append(dict(bbox=T.norm_bbox([X0 + b[0], Y0 + b[1], X0 + b[2], Y0 + b[3]], W, H), vertical=v))
+            r["lines"].append(dict(bbox=T.norm_bbox([X0 + b[0], Y0 + b[1], X0 + b[2], Y0 + b[3]], FW, FH), vertical=v))
         r["checked"] = bool(r["lines"])
     if crops:
         read = read_lines(model, crops, vert, charset)
@@ -246,6 +247,83 @@ def read_page(model, image, charset, margin=0.06):
                 r["n_uncertain"] = sum(len(l["uncertain"]) for l in r["lines"])
     return dict(regions=regions, layout_status=status, layout_stop=info["stop"],
                 ok=status != "invalid" and info["stop"] == "eos")
+
+
+def find_blocks(img):
+    """Text blocks of a page in reading order, found without the decoder: [x0, y0, x1, y1] at the input resolution.
+
+    Ink is smeared horizontally (about two characters) and vertically (about half a line), so each paragraph
+    becomes one component; blocks are then ordered column by column, top to bottom.
+    """
+    g = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+    bg = cv2.morphologyEx(g, cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8))
+    ink = ((bg.astype(np.int16) - g) > 28).astype(np.uint8)
+    h, w = ink.shape
+    # character height = median height of the ink components; smear 2 characters across, 0.9 down
+    _, _, st, _ = cv2.connectedComponentsWithStats(ink, 8)
+    hs = st[1:, 3][(st[1:, 3] > 3) & (st[1:, 3] < h * 0.1)]
+    ch = float(np.median(hs)) if len(hs) else h / 60
+    kx, ky = max(5, int(2.0 * ch)), max(3, int(0.9 * ch))
+    blob = cv2.dilate(ink, np.ones((ky, kx), np.uint8))
+    n, _, stats, _ = cv2.connectedComponentsWithStats(blob, 8)
+    boxes = [[int(x), int(y), int(x + bw), int(y + bh)] for x, y, bw, bh, a in stats[1:]
+             if bw > w * 0.01 and bh > h * 0.004 and a > 0]
+    if not boxes:
+        return [[0, 0, w, h]]
+    # Full-width blocks (titles, single-column text) are read in vertical order; narrower blocks are grouped
+    # into columns by x-overlap, and a run of columns between two full-width blocks is read column by column.
+    wide = lambda b: b[2] - b[0] >= 0.6 * w
+    out, run = [], []
+
+    def flush():
+        cols = []
+        for b in sorted(run, key=lambda b: b[0]):
+            for c in cols:
+                if b[0] < c[-1][2] and b[2] > min(x[0] for x in c):
+                    c.append(b); break
+            else:
+                cols.append([b])
+        for c in cols:
+            out.extend(sorted(c, key=lambda b: b[1]))
+        run.clear()
+
+    for b in sorted(boxes, key=lambda b: b[1]):
+        if wide(b):
+            flush(); out.append(b)
+        else:
+            run.append(b)
+    flush()
+    return out
+
+
+def read_page_lines(model, image, charset, pad=4):
+    """Layout-free page reading: classical block and line detection on the ORIGINAL resolution, then every
+    line is read by the decoder and the CTC head and cross-checked. No long decoder output, so no loops.
+
+    Returns dict(blocks=[dict(bbox, lines=[...])], text=..., marked=...).
+    """
+    H, W = image.shape[:2]
+    blocks, crops, owner, vert = [], [], [], []
+    for X0, Y0, X1, Y1 in find_blocks(image):
+        X0, Y0, X1, Y1 = max(0, X0 - pad), max(0, Y0 - pad), min(W, X1 + pad), min(H, Y1 + pad)
+        crop = image[Y0:Y1, X0:X1]
+        v, boxes = split_lines(crop)
+        blk = dict(bbox=T.norm_bbox([X0, Y0, X1, Y1], W, H), lines=[])
+        for b in boxes:
+            if b[2] - b[0] < 6 or b[3] - b[1] < 6:
+                continue
+            crops.append(crop[b[1]:b[3], b[0]:b[2]]); vert.append(v); owner.append(len(blocks))
+            blk["lines"].append(dict(bbox=T.norm_bbox([X0 + b[0], Y0 + b[1], X0 + b[2], Y0 + b[3]], W, H), vertical=v))
+        blocks.append(blk)
+    if crops:
+        cursor = {}
+        for k, res in zip(owner, read_lines(model, crops, vert, charset)):
+            j = cursor.get(k, 0); cursor[k] = j + 1
+            blocks[k]["lines"][j].update(res)
+    blocks = [b for b in blocks if b["lines"]]
+    text = "\n\n".join("\n".join(l["text"] for l in b["lines"]) for b in blocks)
+    marked = "\n\n".join("\n".join(mark(l["text"], l["uncertain"]) for l in b["lines"]) for b in blocks)
+    return dict(blocks=blocks, text=text, marked=marked)
 
 
 def to_markdown(page):

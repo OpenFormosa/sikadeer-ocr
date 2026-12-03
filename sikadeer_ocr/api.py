@@ -59,7 +59,8 @@ def read(model, charset, image, task="text", line=False, ask=None, page=False):
     task: "text" (line by line) | "markdown" | "json" (blocks with boxes) | "kv" (form fields)
     line=True: the image is one text line; a second reader (CTC) checks it and disagreements are marked.
     ask: a free-form instruction instead of a task.
-    page=True: region-first reading of a whole page (layout pass, then every line read and checked).
+    page=True (or "lines"): whole page, found block by block and line by line at the original resolution,
+        every line read and checked. page="layout": the older decoder layout pass first (experimental).
     -> dict(text=..., stop='eos'|'cap'|'loop', ...)
     """
     from . import infer as I
@@ -70,6 +71,9 @@ def read(model, charset, image, task="text", line=False, ask=None, page=False):
         r = I.read_lines(model, [image], [False], charset)[0]
         return dict(text=r["text"], stop=r["stop"], marked=I.mark(r["text"], r["uncertain"]),
                     agreement=round(r["agreement"], 3), uncertain=r["uncertain"])
+    if page and page != "layout":
+        p = I.read_page_lines(model, image, charset)
+        return dict(text=p["text"], marked=p["marked"], stop="eos", blocks=p["blocks"], ok=True)
     if page:
         p = I.read_page(model, image, charset)
         return dict(text=I.to_markdown(p), stop=p["layout_stop"], regions=p["regions"], ok=p["ok"])
