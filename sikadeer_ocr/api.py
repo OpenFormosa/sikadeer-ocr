@@ -14,7 +14,6 @@ import os
 
 import torch
 
-from . import preprocess as D
 from .encoder import EncoderConfig
 from .model import SikaDeerOCR, load_tokenizer
 
@@ -72,10 +71,6 @@ def read(model, charset, image, task="text", line=False, ask=None, page=False):
         r = I.read_lines(model, [image], [False], charset)[0]
         return dict(text=r["text"], stop=r["stop"], marked=I.mark(r["text"], r["uncertain"]),
                     agreement=round(r["agreement"], 3), uncertain=r["uncertain"])
-    # A large image read as plain text is read line by line: shrinking a whole page to the model's input size
-    # makes printed characters too small, and one long output can loop (public test: 21.4% -> 7.9% CER).
-    if task == "text" and not page and max(image.shape[:2]) > 1.25 * D.MAX_SIDE:
-        page = "lines"
     if page and page != "layout":
         p = I.read_page_lines(model, image, charset)
         stops = [l.get("stop", "eos") for b in p["blocks"] for l in b["lines"]]
