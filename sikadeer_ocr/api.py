@@ -73,7 +73,10 @@ def read(model, charset, image, task="text", line=False, ask=None, page=False):
                     agreement=round(r["agreement"], 3), uncertain=r["uncertain"])
     if page and page != "layout":
         p = I.read_page_lines(model, image, charset)
-        return dict(text=p["text"], marked=p["marked"], stop="eos", blocks=p["blocks"], ok=True)
+        stops = [l.get("stop", "eos") for b in p["blocks"] for l in b["lines"]]
+        stop = "loop" if "loop" in stops else "cap" if "cap" in stops else "eos"   # worst line decides
+        return dict(text=p["text"], marked=p["marked"], stop=stop, blocks=p["blocks"], regions=p["blocks"], ok=True,
+                    line_stops={s: stops.count(s) for s in set(stops)})
     if page:
         p = I.read_page(model, image, charset)
         return dict(text=I.to_markdown(p), stop=p["layout_stop"], regions=p["regions"], ok=p["ok"])

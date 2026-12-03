@@ -46,8 +46,8 @@ def _norm(s):
 def cross_check(llm_text, ctc_text, ctc_conf=None, min_conf=0.5):
     """Compare the decoder's reading of a line with the CTC reading.
 
-    Returns dict(agreement in [0,1], uncertain=[dict(start, end, llm, ctc)]) with start/end indexing the
-    whitespace-free, width-folded decoder text. A span whose CTC side is itself below min_conf gets
+    Returns dict(text, norm, agreement in [0,1], uncertain=[dict(start, end, llm, ctc)]); start/end index `text`
+    (the decoder's reading as written), llm/ctc are the folded strings that differ. A span whose CTC side is itself below min_conf gets
     low=True, so a caller can rank the flags; it is still reported.
     """
     a, b = _norm(llm_text), _norm(ctc_text)
@@ -58,7 +58,16 @@ def cross_check(llm_text, ctc_text, ctc_conf=None, min_conf=0.5):
         low = bool(ctc_conf) and j1 > j0 and len(ctc_conf) >= j1 and min(ctc_conf[j0:j1]) < min_conf
         spans.append(dict(start=i0, end=i1, llm=a[i0:i1], ctc=b[j0:j1], low=low))
     dist = Levenshtein.distance(a, b)
-    return dict(text=a, ctc=b, agreement=1.0 - dist / max(1, len(a), len(b)), uncertain=spans)
+    # `text` is the decoder's own reading (spaces between words, full-width punctuation kept); the spans,
+    # computed on the folded text, are moved onto it. `norm` keeps the folded text the comparison used.
+    shown = llm_text.strip()
+    pos = [i for i, ch in enumerate(shown) for _ in _norm(ch)]
+    if len(pos) != len(a):                                 # folding is not per character here: keep the old form
+        return dict(text=a, norm=a, ctc=b, agreement=1.0 - dist / max(1, len(a), len(b)), uncertain=spans)
+    for sp in spans:
+        s0 = pos[sp["start"]] if sp["start"] < len(pos) else len(shown)
+        sp["start"], sp["end"] = s0, (pos[sp["end"] - 1] + 1 if sp["end"] > sp["start"] else s0)
+    return dict(text=shown, norm=a, ctc=b, agreement=1.0 - dist / max(1, len(a), len(b)), uncertain=spans)
 
 
 def mark(text, spans):
@@ -137,17 +146,34 @@ def _dev(model):
 
 
 @torch.no_grad()
-def ctc_read(model, images, vertical, charset):
-    """CTC reading of line images. Returns [(text, [conf])]."""
+def ctc_read(model, images, vertical, charset, max_batch=32, max_pixels=32 * 64 * 1280):
+    """CTC reading of line images. Returns [(text, [conf])].
+
+    Lines are batched by padded size and a batch holds at most max_pixels: one tall crop (a rotated
+    margin note, a figure) is no longer padded together with 31 wide lines into 32 near-square images.
+    """
     itos = [""] + list(charset)
-    dev, out = _dev(model), []
-    for i in range(0, len(images), 32):
-        b = D.collate([dict(image=D.fit(im), task="text", target="") for im in images[i:i + 32]])
+    dev = _dev(model)
+    ims = [D.fit(im) for im in images]
+    shape = lambda k: ((ims[k].shape[0] + 31) // 32 * 32, (ims[k].shape[1] + 31) // 32 * 32)
+    order = sorted(range(len(ims)), key=lambda k: (shape(k), k))
+    out, i = [None] * len(ims), 0
+    while i < len(order):
+        part = [order[i]]
+        H, W = shape(order[i])
+        while i + len(part) < len(order) and len(part) < max_batch:
+            h, w = shape(order[i + len(part)])
+            if (len(part) + 1) * max(H, h) * max(W, w) > max_pixels:
+                break
+            part.append(order[i + len(part)]); H, W = max(H, h), max(W, w)
+        i += len(part)
+        b = D.collate([dict(image=ims[k], task="text", target="") for k in part])
         sizes = b["sizes"].to(dev)
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev.type == "cuda"):
             feats = model.encoder(b["images"].to(dev), sizes)
-            logp, lens = model.ctc(feats, sizes, torch.tensor(vertical[i:i + 32]))
-        out += ctc_decode(logp, lens, itos)
+            logp, lens = model.ctc(feats, sizes, torch.tensor([vertical[k] for k in part]))
+        for k, r in zip(part, ctc_decode(logp, lens, itos)):
+            out[k] = r
     return out
 
 
@@ -196,6 +222,9 @@ def read_lines(model, images, vertical, charset):
     for (ct, cf), (lt, info) in zip(ctc, llm):
         r = cross_check(lt, ct, cf)
         r.update(stop=info["stop"], min_prob=min(info["probs"], default=1.0))
+        if info["stop"] != "eos" and ct:                   # the decoder ran away on this line: keep the
+            r.update(text=ct, llm_text=lt, fallback="ctc",    # CTC reading, flagged as a whole
+                     uncertain=[dict(start=0, end=len(ct), llm=_norm(lt)[:40], ctc=ct, low=False)])
         out.append(r)
     return out
 
@@ -270,6 +299,29 @@ def find_blocks(img):
              if bw > w * 0.01 and bh > h * 0.004 and a > 0]
     if not boxes:
         return [[0, 0, w, h]]
+    # a block lying inside another one (text in a framed box: the frame is its own component) would
+    # have its lines read twice: keep only the outer block.
+    def inside(a, b):
+        ix = max(0, min(a[2], b[2]) - max(a[0], b[0])); iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+        return a is not b and ix * iy >= 0.9 * (a[2] - a[0]) * (a[3] - a[1])
+    boxes = [a for a in boxes if not any(inside(a, b) for b in boxes)]
+    # a short block on the same row as a larger one and just left/right of it (an article number such
+    # as "1" before its line, a page-number fragment) is merged into it, so it is read with its line.
+    merged = True
+    while merged:
+        merged = False
+        for a in sorted(boxes, key=lambda b: (b[2] - b[0])):
+            for b in boxes:
+                if a is b or (b[2] - b[0]) <= (a[2] - a[0]):
+                    continue
+                vy = min(a[3], b[3]) - max(a[1], b[1])
+                gap = max(b[0] - a[2], a[0] - b[2])
+                if vy > 0.5 * (a[3] - a[1]) and gap < 2.5 * ch and (a[2] - a[0]) < 4 * ch:
+                    b[0], b[1], b[2], b[3] = min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
+                    boxes.remove(a); merged = True
+                    break
+            if merged:
+                break
     # Full-width blocks (titles, single-column text) are read in vertical order; narrower blocks are grouped
     # into columns by x-overlap, and a run of columns between two full-width blocks is read column by column.
     wide = lambda b: b[2] - b[0] >= 0.6 * w
@@ -283,8 +335,21 @@ def find_blocks(img):
                     c.append(b); break
             else:
                 cols.append([b])
-        for c in cols:
-            out.extend(sorted(c, key=lambda b: b[1]))
+        # label / value pairs (forms, key-value tables): when most rows hold blocks from several columns,
+        # read row by row, left to right, instead of column by column.
+        rows = []
+        for b in sorted(run, key=lambda b: (b[1] + b[3]) / 2):
+            r = rows[-1] if rows else None
+            if r and min(b[3], r[1]) - max(b[1], r[0]) > 0.5 * (b[3] - b[1]):
+                r[0], r[1] = min(r[0], b[1]), max(r[1], b[3]); r[2].append(b)
+            else:
+                rows.append([b[1], b[3], [b]])
+        if len(cols) >= 2 and len(rows) >= 3 and sum(len(r[2]) >= 2 for r in rows) >= 0.6 * len(rows):
+            for r in rows:
+                out.extend(sorted(r[2], key=lambda b: b[0]))
+        else:
+            for c in cols:
+                out.extend(sorted(c, key=lambda b: b[1]))
         run.clear()
 
     for b in sorted(boxes, key=lambda b: b[1]):
@@ -296,13 +361,30 @@ def find_blocks(img):
     return out
 
 
-def read_page_lines(model, image, charset, pad=4):
+def erase_rules(img, frac=0.08):
+    """White out long straight horizontal and vertical rules (table borders, form lines, underlines)."""
+    g = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+    ink = (g < 160).astype(np.uint8)
+    h, w = ink.shape
+    hl = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, max(40, int(w * frac))), np.uint8))
+    vl = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((max(40, int(h * frac)), 1), np.uint8))
+    rules = cv2.dilate(hl | vl, np.ones((3, 3), np.uint8))
+    if not rules.any():
+        return img
+    out = img.copy()
+    out[rules > 0] = 255
+    return out
+
+
+def read_page_lines(model, image, charset, pad=4, min_line_ratio=2.5):
     """Layout-free page reading: classical block and line detection on the ORIGINAL resolution, then every
     line is read by the decoder and the CTC head and cross-checked. No long decoder output, so no loops.
 
     Returns dict(blocks=[dict(bbox, lines=[...])], text=..., marked=...).
     """
     H, W = image.shape[:2]
+    original = image
+    image = erase_rules(image)                             # table / form rules would split cells into columns
     blocks, crops, owner, vert = [], [], [], []
     for X0, Y0, X1, Y1 in find_blocks(image):
         X0, Y0, X1, Y1 = max(0, X0 - pad), max(0, Y0 - pad), min(W, X1 + pad), min(H, Y1 + pad)
@@ -315,6 +397,17 @@ def read_page_lines(model, image, charset, pad=4):
             crops.append(crop[b[1]:b[3], b[0]:b[2]]); vert.append(v); owner.append(len(blocks))
             blk["lines"].append(dict(bbox=T.norm_bbox([X0 + b[0], Y0 + b[1], X0 + b[2], Y0 + b[3]], W, H), vertical=v))
         blocks.append(blk)
+    # The classical splitter is built for typeset text. When most "lines" it finds are short, near-square
+    # pieces (handwriting split character by character, form fields), reading them one by one loses the order
+    # and the context: read the whole image as one block instead, as the text task does.
+    ratios = [c.shape[1] / max(1, c.shape[0]) if not v else c.shape[0] / max(1, c.shape[1]) for c, v in zip(crops, vert)]
+    # Only for images the model already sees at full resolution (photos of a line, a note, a small form): a whole
+    # page always keeps the line-by-line path, where a long decoder output could run away.
+    small = max(H, W) <= D.MAX_SIDE
+    if not crops or (small and len(crops) >= 3 and float(np.median(ratios)) < min_line_ratio):
+        (text, info), = llm_read(model, [original], "text")
+        return dict(blocks=[dict(bbox=[0, 0, 999, 999], lines=[dict(bbox=[0, 0, 999, 999], text=text, uncertain=[],
+                    stop=info["stop"], vertical=False)])], text=text, marked=text, fallback="text")
     if crops:
         cursor = {}
         for k, res in zip(owner, read_lines(model, crops, vert, charset)):
