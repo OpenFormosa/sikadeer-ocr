@@ -83,11 +83,13 @@ Disagreements are marked as `⟦decoder|CTC⟧`.
 python scripts/ocr.py phone_field.jpg --line
 ```
 
-### A whole page: regions first, then line by line
+### A whole page: line by line, uncertain spots marked
 
 ```bash
 python scripts/ocr.py page.png --page
 ```
+
+The model sees at most 1280 px on the long side, so a shrunk page makes characters too small. The default text mode therefore reads large images line by line at the original resolution. `--page` also marks where the two readers disagree as `⟦decoder|CTC⟧`.
 
 ### A free-form instruction
 
@@ -117,13 +119,16 @@ python scripts/ocr.py a.jpg b.jpg c.jpg --out results.json
 
 The test set is 30 forms filled in by hand by real people, 13 handwritten fields each. It is internal and not published because it contains personal data. Results on print, vertical text, signs and handwritten digits are in the [model card](https://huggingface.co/OpenFormosa/sikadeer-ocr).
 
+**Public test (reproducible):** 30 pages of Taiwanese laws, character error rate **0.12 %** (page-header logo excluded; 7.9 % with it); 10 pages of US NIST documents, median **8.0 %** (tables of contents are worse; mean 23.8 %). Lines without a cross-check flag have about 0.05 % CER. Test pages and scoring code are in [`eval/`](eval/).
+
 ## Documentation
 
 Tutorials and the plain-language usage report are in Traditional Chinese under [docs/](docs/).
 
 ## Limitations
 
-- Reading a long page in one pass can drop or repeat lines; use `--page` or crop first.
+- Dot leaders in tables of contents make the decoder repeat itself; unseen proper names may be read as similar words (usually flagged).
+- `--task markdown`, `--task json` and `--ask` still read the whole image in one pass; crop large documents first.
 - Vertical book pages and street photos are weaker than print: about 10 to 17 errors per 100 characters.
 - Miswritten characters are transcribed as written; crossed-out characters are skipped.
 - Tables, seals, signatures and checkboxes are not cross-checked line by line.

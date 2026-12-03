@@ -89,11 +89,13 @@ python scripts/ocr.py form.jpg --task kv
 python scripts/ocr.py phone_field.jpg --line
 ```
 
-### 整頁文件：先分區塊，再逐行讀
+### 整頁文件：逐行讀，不確定處標出來
 
 ```bash
 python scripts/ocr.py page.png --page
 ```
+
+模型看圖時長邊最多 1280 像素，整頁縮下去字會太小。所以預設的文字模式遇到大張的圖，也會在原始解析度上逐行讀。`--page` 另外把兩個辨識器意見不同的地方標成 `⟦解碼器|CTC⟧`。
 
 ### 用一句話下指令
 
@@ -121,6 +123,8 @@ python scripts/ocr.py a.jpg b.jpg c.jpg --out results.json
 
 **怎麼讀這些數字：** 100 個手寫欄位，SikaDeer-OCR 約有 85 個一字不差。
 
+**公開測試（任何人都能重現）：** 臺灣法規 30 頁，字元錯誤率 **0.12 %**（扣除頁首圖示；計入為 7.9 %）；美國 NIST 英文文件 10 頁，中位數 **8.0 %**（目錄頁較差，平均 23.8 %）。沒有被複查標記的行，錯誤率約 0.05 %。測試頁與評分程式在 [`eval/`](eval/)。
+
 測試集是 30 份真人填寫的手寫表單，每份 13 個手寫欄位，屬內部測試集，因含個人資料不公開。各類文字（印刷、直排、招牌、手寫數字）的結果見 [模型卡](https://huggingface.co/OpenFormosa/sikadeer-ocr) 與 [使用報告](docs/USAGE_REPORT.md)。
 
 ## 文件
@@ -134,7 +138,8 @@ python scripts/ocr.py a.jpg b.jpg c.jpg --out results.json
 
 ## 限制
 
-- 整頁一次讀可能漏字或重複，長頁面請用 `--page` 或先裁切。
+- 目錄頁的點線會讓解碼器重複，錯誤率高；沒看過的專有名詞可能讀成相近的字，通常會被標記。
+- `--task markdown`、`--task json`、`--ask` 仍是整張一次讀，大張文件請先裁切。
 - 直排書頁與街景照片比印刷文件弱，每 100 字約錯 10 到 17 字。
 - 寫錯的字會照寫，劃掉的字不輸出。
 - 表格、印章、簽名與勾選框不做逐行複查。
