@@ -376,7 +376,7 @@ def erase_rules(img, frac=0.08):
     return out
 
 
-def read_page_lines(model, image, charset, pad=4, min_line_ratio=2.5):
+def read_page_lines(model, image, charset, pad=4, min_line_ratio=2.5, any_size_fallback=False):
     """Layout-free page reading: classical block and line detection on the ORIGINAL resolution, then every
     line is read by the decoder and the CTC head and cross-checked. No long decoder output, so no loops.
 
@@ -403,7 +403,7 @@ def read_page_lines(model, image, charset, pad=4, min_line_ratio=2.5):
     ratios = [c.shape[1] / max(1, c.shape[0]) if not v else c.shape[0] / max(1, c.shape[1]) for c, v in zip(crops, vert)]
     # Only for images the model already sees at full resolution (photos of a line, a note, a small form): a whole
     # page always keeps the line-by-line path, where a long decoder output could run away.
-    small = max(H, W) <= D.MAX_SIDE
+    small = any_size_fallback or max(H, W) <= D.MAX_SIDE   # any_size_fallback: plain-text reads routed here
     if not crops or (small and len(crops) >= 3 and float(np.median(ratios)) < min_line_ratio):
         (text, info), = llm_read(model, [original], "text")
         return dict(blocks=[dict(bbox=[0, 0, 999, 999], lines=[dict(bbox=[0, 0, 999, 999], text=text, uncertain=[],
