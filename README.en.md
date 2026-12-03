@@ -89,7 +89,7 @@ python scripts/ocr.py phone_field.jpg --line
 python scripts/ocr.py page.png --page
 ```
 
-The model sees at most 1280 px on the long side, so a shrunk page makes characters too small. The default text mode therefore reads large images line by line at the original resolution. `--page` also marks where the two readers disagree as `⟦decoder|CTC⟧`.
+The model sees at most 1280 px on the long side, so a shrunk page makes characters too small. `--page` reads line by line at the original resolution and marks where the two readers disagree as `⟦decoder|CTC⟧`. It is meant for printed documents on a plain background; use the default mode for signs, photos and handwriting.
 
 ### A free-form instruction
 
@@ -128,7 +128,7 @@ Tutorials and the plain-language usage report are in Traditional Chinese under [
 ## Limitations
 
 - Dot leaders in tables of contents make the decoder repeat itself; unseen proper names may be read as similar words (usually flagged).
-- `--task markdown`, `--task json` and `--ask` still read the whole image in one pass; crop large documents first.
+- Use `--page` for full printed pages; the default mode, `--task markdown`, `--task json` and `--ask` read the whole image in one pass, so crop large documents first. `--page` is not for signs or photos.
 - Vertical book pages and street photos are weaker than print: about 10 to 17 errors per 100 characters.
 - Miswritten characters are transcribed as written; crossed-out characters are skipped.
 - Tables, seals, signatures and checkboxes are not cross-checked line by line.
