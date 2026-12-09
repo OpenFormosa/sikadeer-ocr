@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SikaDeer-Flash-OCR 網頁試用</title>
+<style>
+:root{--bg:#f7f1e6;--fg:#17120d;--mute:#64584c;--line:#d8ccba;--accent:#c4402c;--warn:#f3d36b}
+@media (prefers-color-scheme:dark){:root{--bg:#17120d;--fg:#f7f1e6;--mute:#b3a493;--line:#3a3128;--warn:#6b5714}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,"Noto Sans TC",sans-serif}
+main{max-width:960px;margin:0 auto;padding:32px 16px}
+h1{font-size:28px;margin:0 0 4px}p.sub{color:var(--mute);margin:0 0 24px}
+.row{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0;align-items:center}
+button,label.btn{font:inherit;padding:10px 18px;border:1.5px solid var(--fg);background:transparent;color:var(--fg);border-radius:6px;cursor:pointer}
+label.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}button:disabled{opacity:.4;cursor:default}
+label.btn[aria-disabled=true]{opacity:.4;pointer-events:none}
+input[type=file]{display:none}
+.panes{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media (max-width:720px){.panes{grid-template-columns:1fr}}
+canvas{width:100%;height:auto;border:1.5px solid var(--line);border-radius:8px;background:#fff}
+#out{min-height:160px;border:1.5px solid var(--line);border-radius:8px;padding:16px;font-size:18px;white-space:pre-wrap;word-break:break-all}
+#out mark{background:var(--warn);color:inherit}
+#status,small{color:var(--mute)}progress{width:100%}
+</style>
+</head>
+<body>
+<main>
+<h1>SikaDeer-Flash-OCR</h1>
+<p class="sub">在你的瀏覽器裡辨識文字。圖片不會上傳，模型下載一次後會留在瀏覽器快取。</p>
+<progress id="bar" max="1" value="0"></progress>
+<div id="status">準備載入模型…</div>
+<div class="row">
+  <label class="btn primary" id="filebtn" aria-disabled="true">選擇圖片<input type="file" id="file" accept="image/*" disabled></label>
+  <button id="copy" disabled>複製文字</button>
+  <small>也可以直接貼上（Ctrl+V / ⌘V）截圖。</small>
+</div>
+<div class="panes">
+  <canvas id="view" width="10" height="10" aria-label="圖片與找到的文字行"></canvas>
+  <div id="out" aria-live="polite"></div>
+</div>
+<p><small id="timing"></small></p>
+<p><small>黃色底的字是模型沒把握的地方。這個版本只看字形、沒有語言模型，適合印刷文字；手寫、表單欄位、表格轉 Markdown 或 JSON，請用完整版 SikaDeer-OCR。</small></p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+<script src="segment.js"></script>
+<script src="prep.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const MODEL = params.get('model') || 'flash.int8.onnx';
+const CHARSET = params.get('charset') || 'charset.json';
+const MAX_PAGE = 3000;                      // larger photos are scaled down first (layout cost grows with pixels)
+const LOW = 0.5;                            // characters below this confidence are highlighted
+const $ = id => document.getElementById(id);
+let session, itos, busy = false;
+
+async function fetchWithProgress(url, i = 0, n = 1) {
+  const r = await fetch(url); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  const total = +r.headers.get('content-length') || 0;
+  if (!r.body || !total) return new Uint8Array(await r.arrayBuffer());
+  const reader = r.body.getReader(); const chunks = []; let got = 0;
+  for (;;) { const {done, value} = await reader.read(); if (done) break; chunks.push(value); got += value.length; $('bar').value = (i + got / total) / n; }
+  const out = new Uint8Array(got); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; } return out;
+}
+async function init() {
+  try {
+    ort.env.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 1);
+    $('status').textContent = '下載模型中…';
+    // MODEL may be one .onnx file or a .json list of parts (static hosts often cap a file at 25 MB)
+    const parts = MODEL.endsWith('.json') ? (await (await fetch(MODEL)).json()).parts : [MODEL];
+    const pieces = [];
+    for (let i = 0; i < parts.length; i++) pieces.push(await fetchWithProgress(parts[i], i, parts.length));
+    itos = [''].concat(await (await fetch(CHARSET)).json());
+    const bytes = new Uint8Array(pieces.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of pieces) { bytes.set(p, o); o += p.length; }
+    $('status').textContent = '初始化中…';
+    session = await ort.InferenceSession.create(bytes, {executionProviders: ['wasm']});
+    $('bar').value = 1; $('status').textContent = `模型就緒（${(bytes.length / 1e6).toFixed(1)} MB）。選一張圖片開始。`;
+    $('file').disabled = false; $('filebtn').setAttribute('aria-disabled', 'false');
+  } catch (e) { $('status').textContent = '載入失敗：' + e.message; console.error(e); }
+}
+
+// one line crop -> {text, conf}
+async function readLine(img, vertical) {
+  const x = SikaDeerPrep.toInput(SikaDeerPrep.fit(img));
+  const out = await session.run({image: new ort.Tensor('float32', x.data, [1, 3, x.H, x.W]),
+                                 size: new ort.Tensor('int64', BigInt64Array.from([BigInt(x.h), BigInt(x.w)]), [2])});
+  const lp = vertical ? out.logp_v : out.logp_h, [, T, V] = lp.dims;
+  const n = 2 * Math.ceil((vertical ? x.h : x.w) / 16);
+  return SikaDeerPrep.ctcGreedy(lp.data, T, V, n, itos);
+}
+
+function esc(s) { return s.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c])); }
+function lineHtml(l) {
+  let h = '', k = 0;
+  for (const ch of l.text) { const c = l.confAt ? l.confAt[k] : 1; h += c !== undefined && c < LOW ? `<mark>${esc(ch)}</mark>` : esc(ch); k++; }
+  return h;
+}
+function render(blocks) {
+  const done = blocks.map(b => ({...b, lines: b.lines.filter(l => l.text !== undefined)})).filter(b => b.lines.length);
+  $('out').innerHTML = SikaDeerSegment.joinBlocks(done, lineHtml);
+}
+
+async function readPage(bitmap) {
+  if (busy) return; busy = true; $('copy').disabled = true;
+  const t0 = performance.now();
+  const f = Math.min(1, MAX_PAGE / Math.max(bitmap.width, bitmap.height));
+  const W = Math.round(bitmap.width * f), H = Math.round(bitmap.height * f);
+  const cv = $('view'); cv.width = W; cv.height = H; const ctx = cv.getContext('2d', {willReadFrequently: true});
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.drawImage(bitmap, 0, 0, W, H);
+  const page = {w: W, h: H, ch: 4, data: ctx.getImageData(0, 0, W, H).data};
+  $('out').textContent = '找文字行…'; await new Promise(r => setTimeout(r, 0));
+  const {blocks, crops} = SikaDeerSegment.layout(page);
+  const t1 = performance.now();
+  ctx.lineWidth = Math.max(2, W / 500); ctx.strokeStyle = 'rgba(196,64,44,.8)';
+  for (const b of blocks) for (const l of b.lines) ctx.strokeRect(l.bbox[0], l.bbox[1], l.bbox[2] - l.bbox[0], l.bbox[3] - l.bbox[1]);
+  const res = new Array(crops.length);
+  for (let k = 0; k < crops.length; k++) {
+    res[k] = await readLine(crops[k].img, crops[k].vertical);
+    for (const b of blocks) for (const l of b.lines) if (l.pieces.every(([, j]) => res[j])) {
+      l.text = SikaDeerSegment.joinLine(l, res.map(r => r ? r.text : ''));
+      l.confAt = [];                      // per character of l.text (dots count as sure)
+      for (const [side, j] of l.pieces) { if (side === 'R') l.confAt.push(...Array(l.dots).fill(1)); l.confAt.push(...res[j].conf); if (side === 'L' && l.pieces.length === 1) l.confAt.push(...Array(l.dots).fill(1)); }
+    }
+    render(blocks);
+    $('status').textContent = `辨識中：第 ${k + 1} / ${crops.length} 段`;
+    await new Promise(r => setTimeout(r, 0));
+  }
+  const t2 = performance.now();
+  if (!crops.length) $('out').textContent = '（沒有找到文字）';
+  $('status').textContent = '完成。';
+  $('timing').textContent = `${blocks.reduce((n, b) => n + b.lines.length, 0)} 行，找行 ${((t1 - t0) / 1000).toFixed(1)} 秒，辨識 ${((t2 - t1) / 1000).toFixed(1)} 秒（${crops.length ? ((t2 - t1) / crops.length).toFixed(0) : 0} 毫秒／行）。`;
+  window.lastResult = {text: $('out').textContent, blocks};
+  busy = false; $('copy').disabled = false;
+}
+
+async function openBlob(blob) {
+  try { await readPage(await createImageBitmap(blob)); } catch (e) { busy = false; $('out').textContent = '無法讀取這張圖片：' + e.message; console.error(e); }
+}
+$('file').onchange = e => { const f = e.target.files[0]; if (f && session) openBlob(f); e.target.value = ''; };
+document.addEventListener('paste', e => {
+  const it = [...(e.clipboardData || {}).items || []].find(i => i.type.startsWith('image/'));
+  if (it && session) openBlob(it.getAsFile());
+});
+$('copy').onclick = () => navigator.clipboard.writeText($('out').textContent);
+window.flashOCR = {readPage, readLine, openBlob, ready: () => !!session};
+init();
+</script>
+</body>
+</html>

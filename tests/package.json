@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "description": "Only for tests/layout_dump.mjs (web/segment.js vs src/sikadeer_flash/segment.py): npm i",
+  "type": "module",
+  "dependencies": { "pngjs": "^7.0.0" }
+}

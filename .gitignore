@@ -1,0 +1,10 @@
+__pycache__/
+.pytest_cache/
+tests/node_modules/
+tests/package-lock.json
+eval/data/
+web/*.onnx
+web/*.part.*
+web/charset.json
+dist/
+runs/

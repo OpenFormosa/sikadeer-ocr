@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sikadeer-flash-ocr"
+version = "1.0.0"
+description = "SikaDeer-Flash-OCR: the vision encoder and CTC head of SikaDeer-OCR, small enough to run in a browser"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+authors = [{name = "OpenFormosa Contributors"}]
+requires-python = ">=3.10"
+dependencies = ["torch>=2.4", "safetensors", "huggingface-hub", "numpy", "opencv-python-headless"]
+
+[project.optional-dependencies]
+export = ["onnx", "onnxruntime", "onnxscript"]
+eval = ["pymupdf", "rapidfuzz"]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
