@@ -306,9 +306,12 @@ def join_line(line, texts):
 
 
 def join_blocks(blocks):
-    """Page text from blocks whose lines have "text": lines joined by newlines, blocks by a blank line, except that a
-    block sitting on the same row as the previous block's last line (an article number and its sentence, a form label
-    and its value) continues that line after a space."""
+    """Page text from blocks whose lines have "text": lines joined by newlines, blocks by a blank line, except that
+    * a block sitting on the same row as the previous block's last line (an article number and its sentence, a form
+      label and its value) continues that line after a space;
+    * a block starting less than 0.8 line heights below the previous one (the line finder often makes every line of
+      a page its own block) starts on the next line, without a blank line.
+    Only whitespace differs from plain joining, so the error rate is unchanged."""
     out = ""
     for k, b in enumerate(blocks):
         lines = [l["text"] for l in b["lines"]]
@@ -316,6 +319,7 @@ def join_blocks(blocks):
             p, q = blocks[k - 1]["lines"][-1]["bbox"], b["lines"][0]["bbox"]
             overlap = min(p[3], q[3]) - max(p[1], q[1])
             same_row = not b["lines"][0].get("vertical") and q[0] >= p[2] - 2 and overlap > 0.5 * min(p[3] - p[1], q[3] - q[1])
-            out += " " if same_row else "\n\n"
+            h = min(p[3] - p[1], q[3] - q[1])
+            out += " " if same_row else "\n" if not b["lines"][0].get("vertical") and 0 <= q[1] - p[3] < 0.8 * h else "\n\n"
         out += "\n".join(lines)
     return out

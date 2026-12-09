@@ -62,7 +62,7 @@ def test_page_runs(tmp_path):
 
 @pytest.mark.skipif(not shutil.which("node") or not (ROOT / "tests/node_modules/pngjs").exists(),
                     reason="needs node and `npm i pngjs` in tests/")
-@pytest.mark.parametrize("page", ["page1.png", "page2.png"])
+@pytest.mark.parametrize("page", ["page1.png", "page2.png", "page3.png"])
 def test_web_layout_matches_python(page):
     run = lambda *c: json.loads(subprocess.run(c, check=True, capture_output=True, text=True, cwd=ROOT).stdout)
     py = run(sys.executable, "tests/layout_dump.py", f"tests/data/{page}")

@@ -371,7 +371,8 @@
         const p = blocks[k - 1].lines[blocks[k - 1].lines.length - 1].bbox, q = b.lines[0].bbox;
         const overlap = Math.min(p[3], q[3]) - Math.max(p[1], q[1]);
         const sameRow = !b.lines[0].vertical && q[0] >= p[2] - 2 && overlap > 0.5 * Math.min(p[3] - p[1], q[3] - q[1]);
-        out += sameRow ? ' ' : '\n\n';
+        const h = Math.min(p[3] - p[1], q[3] - q[1]), gap = q[1] - p[3];
+        out += sameRow ? ' ' : (!b.lines[0].vertical && gap >= 0 && gap < 0.8 * h ? '\n' : '\n\n');
       }
       out += b.lines.map(lineText).join('\n');
     });
