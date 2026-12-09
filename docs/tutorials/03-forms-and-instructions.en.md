@@ -58,4 +58,4 @@ These prompts ask, in order: “What is written in the phone field?”, “Read 
 2. For important fields, such as phone numbers or national ID numbers, crop the image to each field's `bbox` and read it again with `--line` (see Tutorial 4).
 3. If the two results disagree or `--line` flags uncertain characters, have a person check the result.
 
-Next: [Tutorial 4: Full-page OCR, batch processing and human review](04-page-batch-review.md) (in Chinese)
+Next: [Tutorial 4: Full-page OCR, batch processing and human review](04-page-batch-review.en.md) (in Chinese)

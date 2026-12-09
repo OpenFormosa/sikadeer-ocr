@@ -60,4 +60,4 @@ The model loads once and then reads the images one at a time. To speed things up
 
 Treat these thresholds as a starting point and adjust them for your own data.
 
-Next: [Tutorial 5: Fine-tune on your own data](05-finetune.md) (in Chinese)
+Next: [Tutorial 5: Fine-tune on your own data](05-finetune.en.md) (in Chinese)

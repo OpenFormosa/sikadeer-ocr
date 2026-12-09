@@ -123,7 +123,15 @@ The test set is 30 forms filled in by hand by real people, 13 handwritten fields
 
 ## Documentation
 
-Tutorials and the plain-language usage report are in Traditional Chinese under [docs/](docs/).
+Tutorials (English):
+
+- [1. Install and read your first image](docs/tutorials/01-install.en.md)
+- [2. Read text and documents](docs/tutorials/02-read.en.md)
+- [3. Forms, JSON and instructions](docs/tutorials/03-forms-and-instructions.en.md)
+- [4. Full pages, batching and human review](docs/tutorials/04-page-batch-review.en.md)
+- [5. Fine-tune on your own data](docs/tutorials/05-finetune.en.md)
+
+The Traditional Chinese versions and the plain-language usage report are under [docs/](docs/).
 
 ## Limitations
 

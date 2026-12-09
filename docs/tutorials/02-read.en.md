@@ -48,4 +48,4 @@ The model expects an RGB image. The `stop` value is `eos` for normal completion,
 
 The model can read vertical book pages directly. It reads columns from right to left and reads each column from top to bottom. Accuracy is lower than for horizontal text, so check important content by hand.
 
-Next: [Tutorial 3: Forms, JSON and instructions](03-forms-and-instructions.md)
+Next: [Tutorial 3: Forms, JSON and instructions](03-forms-and-instructions.en.md)
