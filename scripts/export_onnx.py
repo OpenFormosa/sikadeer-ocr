@@ -85,7 +85,7 @@ def main():
     a = ap.parse_args()
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     if a.model == "random":
-        torch.manual_seed(0); model = FlashOCR(500).eval(); charset = [chr(0x4e00 + i) for i in range(499)]
+        torch.manual_seed(0); model = FlashOCR(13245).eval(); charset = [chr(0x4e00 + i) for i in range(13244)]   # real charset size
         with torch.no_grad():
             for p in model.parameters(): p.add_(0.02 * torch.randn_like(p))
     else:
