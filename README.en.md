@@ -137,7 +137,9 @@ The Traditional Chinese versions and the plain-language usage report are under [
 
 - Dot leaders in tables of contents are removed before reading and put back after, so the number of dots may differ; unseen proper names may be read as similar words (usually flagged).
 - Use `--page`, `--task markdown` or `--task json` for full printed pages; all three read line by line. The default mode reads the whole image in one pass, so crop large documents first. `--page` is not for signs or photos.
-- Vertical book pages and street photos are weaker than print: about 10 to 17 errors per 100 characters.
+- Vertical book pages and street photos are weaker than print: about 10 to 17 errors per 100 characters. Vertical text can come out with its columns in the wrong order or with parts repeated ([#3](https://github.com/OpenFormosa/sikadeer-ocr/issues/3), case 9); check it by hand.
+- Zhuyin (bopomofo) and tone marks are not supported: the training data has almost none, so zhuyin in textbooks, practice cards or children's books is missed or misread (#3, case 3).
+- Look-alike characters can be misread without a flag, for example 園 as 邑; English can lose or gain a letter, or turn an underscore into a space (#3, cases 1, 2 and 8).
 - Miswritten characters are transcribed as written; crossed-out characters are skipped.
 - Tables, seals, signatures and checkboxes are not cross-checked line by line.
 - Free-form instructions are less stable than the fixed tasks. A question about a field on a form returns the value checked by `--task kv`.
