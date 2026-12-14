@@ -13,11 +13,9 @@
 # Optional: variable DEMO_ALERT, text added to the issue, for example a mention of whoever should be notified.
 name: Demo uptime
 
-# The schedule is off while this repository is private: Actions minutes on private repositories are billed.
-# Turn it on (uncomment the two lines) when the repository goes public at launch.
 on:
-  # schedule:
-  #   - cron: '9,24,39,54 * * * *'
+  schedule:
+    - cron: '9,24,39,54 * * * *'
   workflow_dispatch:
 
 permissions:
