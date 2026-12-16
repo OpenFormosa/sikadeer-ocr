@@ -733,7 +733,7 @@ def read_kv_checked(model, image, charset):
     checks, marked_fields = [], []
     for f in obj["fields"]:
         c = check_value(f["value"], lines)
-        if "kv_ctc" not in ON and c["status"] in ("differs", "confirmed_decoder_only"):
+        if "kv_ctc" not in ON and c["status"] in ("differs", "confirmed_decoder_only", "near"):
             c = dict(status="confirmed", ctc=c["ctc"])    # released behaviour: the decoder's line reading confirms
         st, alt, shown = c["status"], c["ctc"], f["value"]
         if st == "differs" and "name_ctc" in ON and NAME_KEY.search(f["key"]):
