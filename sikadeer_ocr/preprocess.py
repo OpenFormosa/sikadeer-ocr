@@ -54,3 +54,42 @@ def collate(samples, stoi=None):
                             label_lens=torch.tensor([len(l) for l in labs], dtype=torch.long),
                             vertical=torch.tensor([bool(samples[k].get("vertical")) for k in idx]))
     return batch
+
+
+def light_on_dark(img, max_median=140, max_ink=0.4, min_contrast=50):
+    """True for light writing on a dark ground (chalk on a blackboard, a white-on-dark sign).
+
+    The line finder and the CTC reader look for dark ink on light paper; on a dark ground they take the
+    gaps between strokes for ink. Writing covers the smaller part of an image, so after an Otsu split the
+    ink is the minority class: here the bright one, on a ground whose median is dark, with clear contrast.
+    """
+    g = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+    h, w = g.shape
+    f = 512 / max(h, w)
+    if f < 1:
+        g = cv2.resize(g, (max(8, round(w * f)), max(8, round(h * f))), interpolation=cv2.INTER_AREA)
+    if float(np.median(g)) > max_median:
+        return False
+    t, _ = cv2.threshold(g, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    bright = g > t
+    if not bright.any() or bright.all():
+        return False
+    return float(bright.mean()) < max_ink and float(g[bright].mean() - g[~bright].mean()) >= min_contrast
+
+
+def dark_on_light(img):
+    """Grey, inverted and contrast-stretched copy of a light-on-dark image: dark writing on light ground.
+    Colour is dropped (a green board would invert to magenta) and the 1st-99th percentile is stretched,
+    so faint chalk becomes clear ink."""
+    g = 255 - cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+    lo, hi = np.percentile(g, (1, 99))
+    if hi - lo >= 16:
+        g = np.clip((g.astype(np.float32) - lo) * (255.0 / (hi - lo)), 0, 255).astype(np.uint8)
+    return np.repeat(g[..., None], 3, axis=2)
+
+
+def normalize_polarity(img):
+    """-> (image with dark writing on a light ground, inverted?)"""
+    if light_on_dark(img):
+        return dark_on_light(img), True
+    return img, False

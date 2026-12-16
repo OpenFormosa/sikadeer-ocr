@@ -73,7 +73,7 @@ def read(model, charset, image, task="text", line=False, ask=None, page=False):
         text, stop = I.ask(model, image, ask, "json")
         return dict(text=text, stop=stop)
     if line:
-        r = I.read_lines(model, [image], [False], charset)[0]
+        r = I.read_lines(model, [I.upright(image)[0]], [False], charset)[0]
         return dict(text=r["text"], stop=r["stop"], marked=I.mark(r["text"], r["uncertain"]),
                     agreement=round(r["agreement"], 3), uncertain=r["uncertain"])
     if page and page != "layout":

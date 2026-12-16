@@ -26,6 +26,15 @@ from .model import ctc_decode
 
 import os as _os
 OFF = set(filter(None, _os.environ.get("SIKADEER_OFF", "").split(",")))   # ablations only
+ON = set(filter(None, _os.environ.get("SIKADEER_ON", "").split(",")))     # experiments only
+
+
+def upright(image):
+    """-> (image with dark writing on a light ground, inverted?). Chalk on a blackboard or a white-on-dark sign
+    is turned into dark ink on light paper, the only polarity the line finder and the CTC reader handle."""
+    if "polarity" in OFF:
+        return image, False
+    return D.normalize_polarity(image)
 
 # What the decoder says for a crop with nothing to read; a line reading this is an empty line.
 NO_TEXT = ("（沒有文字）", "(沒有文字)")
@@ -486,6 +495,7 @@ def read_page_lines(model, image, charset, pad=4, min_line_ratio=2.5):
 
     Returns dict(blocks=[dict(bbox, lines=[...])], text=..., marked=...).
     """
+    image, inverted = upright(image)
     H, W = image.shape[:2]
     original = image
     image = erase_rules(image)                             # table / form rules would split cells into columns
@@ -549,7 +559,7 @@ def read_page_lines(model, image, charset, pad=4, min_line_ratio=2.5):
     blocks = [b for b in blocks if b["lines"]]
     text = "\n\n".join("\n".join(l["text"] for l in b["lines"]) for b in blocks)
     marked = "\n\n".join("\n".join(mark(l["text"], l["uncertain"]) for l in b["lines"]) for b in blocks)
-    return dict(blocks=blocks, text=text, marked=marked)
+    return dict(blocks=blocks, text=text, marked=marked, inverted=inverted)
 
 
 def to_markdown(page):
@@ -707,22 +717,33 @@ def is_document(image):
 
 
 def text_with_line_check(model, image, charset, min_missing=0.15, min_chars=3):
-    """Default text task. The whole-image reading is kept, except on a small paper-like image (form, note)
-    where the line-by-line CTC readings hold a clear share of characters the whole reading left out
-    (handwritten values on a printed form): then the checked line-by-line reading is used."""
-    (text, info), = llm_read(model, [image], "text")
+    """Default text task. The whole-image reading is kept, except
+    - on a small paper-like image (form, note) where the line-by-line CTC readings hold a clear share of
+      characters the whole reading left out (handwritten values on a printed form), and
+    - on light writing on a dark ground (blackboard, white-on-dark sign), at any size: the whole reading is
+      not checked by anything there, so the line-by-line reading (both readers, disagreements marked) is used
+      whenever lines are found. The unchecked whole reading is kept as `whole_text`.
+    In both cases the checked line-by-line reading is returned."""
+    up, inverted = upright(image)
+    seen_by_decoder = up if inverted and "decoder_inverted" in ON else image
+    (text, info), = llm_read(model, [seen_by_decoder], "text")
     out = dict(text=text, stop=info["stop"])
-    if "textcheck" in OFF or max(image.shape[:2]) > D.MAX_SIDE or not is_document(image):
+    if "textcheck" in OFF:
+        return out
+    if not inverted and (max(image.shape[:2]) > D.MAX_SIDE or not is_document(image)):
         return out
     p = read_page_lines(model, image, charset)
     if p.get("fallback"):
         return out
+    stops = [l.get("stop", "eos") for b in p["blocks"] for l in b["lines"]]
+    lines = dict(text=p["text"], marked=p["marked"], stop="loop" if "loop" in stops else "cap" if "cap" in stops else "eos",
+                 blocks=p["blocks"])
+    if inverted:
+        return dict(lines, routed="lines-inverted", whole_text=text)
     from collections import Counter
     have = Counter(_norm(text))
     seen = Counter("".join(_norm(l.get("ctc") or "") for b in p["blocks"] for l in b["lines"]))
     missing = sum((seen - have).values())
     if missing >= min_chars and missing >= min_missing * max(1, sum(seen.values())):
-        stops = [l.get("stop", "eos") for b in p["blocks"] for l in b["lines"]]
-        return dict(text=p["text"], marked=p["marked"], stop="loop" if "loop" in stops else "cap" if "cap" in stops else "eos",
-                    blocks=p["blocks"], routed="lines", missing_chars=missing)
+        return dict(lines, routed="lines", missing_chars=missing)
     return out
