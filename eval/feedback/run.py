@@ -2,10 +2,12 @@
 
     python eval/feedback/run.py --model OpenFormosa/sikadeer-ocr --images DIR [--extra frame1.jpg=答案 ...] --out res.jsonl
 Variants (module switches, no reload):
-  before      SIKADEER_OFF=polarity,samemark (what users had)
-  after       default of this branch
-  after+dec   also show the decoder the inverted image
-  after+scale also shrink line crops taller than 96 px
+  before      released behaviour (also this branch's default)
+  after       SIKADEER_ON=polarity,samemark: boards turned dark-on-light and read line by line, CTC marks shown
+  after+dec   ... and the decoder also sees the inverted image
+  after+scale ... and line crops taller than 96 px are shrunk
+Result 12/16 (146 synthetic images): "after" is WORSE on medium and large boards (green large exact 13/16 -> 7/16:
+line reading drops 十 as 一 and reads dust crops as text), so these stay experiments, off by default.
 CER is on characters with whitespace and punctuation removed. For the names sheet we also report whether 睛 is
 read, or flagged as ⟦晴|睛⟧.
 """
@@ -24,8 +26,9 @@ from rapidfuzz.distance import Levenshtein  # noqa: E402
 
 from sikadeer_ocr import infer as I, load, read  # noqa: E402
 
-VARIANTS = {"before": ({"polarity", "samemark"}, set()), "after": (set(), set()),
-            "after+dec": (set(), {"decoder_inverted"}), "after+scale": (set(), {"line_scale"})}
+VARIANTS = {"before": (set(), set()), "after": (set(), {"polarity", "samemark"}),
+            "after+dec": (set(), {"polarity", "samemark", "decoder_inverted"}),
+            "after+scale": (set(), {"polarity", "samemark", "line_scale"})}
 
 
 def clean(s):

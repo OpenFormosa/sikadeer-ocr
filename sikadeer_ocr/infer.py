@@ -33,7 +33,7 @@ ON = set(filter(None, _os.environ.get("SIKADEER_ON", "").split(",")))     # expe
 def upright(image):
     """-> (image with dark writing on a light ground, inverted?). Chalk on a blackboard or a white-on-dark sign
     is turned into dark ink on light paper, the only polarity the line finder and the CTC reader handle."""
-    if "polarity" in OFF:
+    if "polarity" not in ON:                               # experiment only: measured worse on boards (eval/feedback)
         return image, False
     return D.normalize_polarity(image)
 
@@ -733,6 +733,8 @@ def read_kv_checked(model, image, charset):
     checks, marked_fields = [], []
     for f in obj["fields"]:
         c = check_value(f["value"], lines)
+        if "kv_ctc" not in ON and c["status"] in ("differs", "confirmed_decoder_only"):
+            c = dict(status="confirmed", ctc=c["ctc"])    # released behaviour: the decoder's line reading confirms
         st, alt, shown = c["status"], c["ctc"], f["value"]
         if st == "differs" and "name_ctc" in ON and NAME_KEY.search(f["key"]):
             v = _norm(f["value"])
@@ -784,9 +786,9 @@ def text_with_line_check(model, image, charset, min_missing=0.15, min_chars=3):
     """Default text task. The whole-image reading is kept, except
     - on a small paper-like image (form, note) where the line-by-line CTC readings hold a clear share of
       characters the whole reading left out (handwritten values on a printed form), and
-    - on light writing on a dark ground (blackboard, white-on-dark sign), at any size: the whole reading is
-      not checked by anything there, so the line-by-line reading (both readers, disagreements marked) is used
-      whenever lines are found. The unchecked whole reading is kept as `whole_text`.
+    - (experiment, SIKADEER_ON=polarity) on light writing on a dark ground, at any size, the line-by-line
+      reading of the board turned dark-on-light. Measured 12/16 on 146 synthetic boards it is WORSE than the
+      whole reading (eval/feedback/RESULTS.md), so it is off by default.
     In both cases the checked line-by-line reading is returned."""
     up, inverted = upright(image)
     seen_by_decoder = up if inverted and "decoder_inverted" in ON else image
@@ -810,7 +812,7 @@ def text_with_line_check(model, image, charset, min_missing=0.15, min_chars=3):
     missing = sum((seen - have).values())
     if missing >= min_chars and missing >= min_missing * max(1, sum(seen.values())):
         return dict(lines, routed="lines", missing_chars=missing)
-    if "samemark" not in OFF and _norm(text) == _norm(p["text"]) and p["marked"] != p["text"]:
+    if "samemark" in ON and _norm(text) == _norm(p["text"]) and p["marked"] != p["text"]:
         # Same text both ways: keep it, but show where the CTC reader saw something else (a rare character the
         # decoder swapped for a common one, 睛 -> 晴, is only visible here).
         out.update(marked=p["marked"], blocks=p["blocks"])
