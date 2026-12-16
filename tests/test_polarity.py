@@ -55,3 +55,14 @@ def test_white_on_black_page_reads_like_the_page():
     assert inv
     assert len(I.find_blocks(up)) == len(I.find_blocks(page))
     assert len(I.split_lines(up)[1]) == len(I.split_lines(page)[1])
+
+
+def test_form_value_is_checked_by_the_ctc_reader():
+    """A value the decoder 'confirms' only with its own line reading is not confirmed: the CTC head decides."""
+    lines = [dict(text="姓名：杜雨晴", ctc="姓名:杜雨睛"), dict(text="電話：0912-345-678", ctc="電話:0912-345-678")]
+    assert I.check_value("0912-345-678", lines)["status"] == "confirmed"
+    c = I.check_value("杜雨晴", lines)
+    assert c["status"] == "differs" and c["ctc"] == "杜雨睛"
+    assert I.check_value("王小明", lines)["status"] == "flagged"
+    assert I.check_value("", lines)["status"] == "empty"
+    assert I.NAME_KEY.search("申請人姓名") and not I.NAME_KEY.search("電話")
