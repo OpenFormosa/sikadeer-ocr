@@ -56,36 +56,40 @@ def collate(samples, stoi=None):
     return batch
 
 
-def light_on_dark(img, max_median=140, max_ink=0.4, min_contrast=50):
+def light_on_dark(img, max_median=140, gap=60, min_ink=0.001, ratio=2.0):
     """True for light writing on a dark ground (chalk on a blackboard, a white-on-dark sign).
 
-    The line finder and the CTC reader look for dark ink on light paper; on a dark ground they take the
-    gaps between strokes for ink. Writing covers the smaller part of an image, so after an Otsu split the
-    ink is the minority class: here the bright one, on a ground whose median is dark, with clear contrast.
+    The line finder and the CTC reader look for dark ink on light paper; on a dark ground they take the gaps
+    between strokes for ink. The ground is the median brightness; writing is what stands far from it. Here the
+    far-brighter pixels must clearly outnumber the far-darker ones. (A global split such as Otsu's fails on a
+    board with little writing: it cuts the dusty ground in two.)
     """
     g = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
     h, w = g.shape
     f = 512 / max(h, w)
     if f < 1:
         g = cv2.resize(g, (max(8, round(w * f)), max(8, round(h * f))), interpolation=cv2.INTER_AREA)
-    if float(np.median(g)) > max_median:
+    med = float(np.median(g))
+    if med > max_median:
         return False
-    t, _ = cv2.threshold(g, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    bright = g > t
-    if not bright.any() or bright.all():
-        return False
-    return float(bright.mean()) < max_ink and float(g[bright].mean() - g[~bright].mean()) >= min_contrast
+    bright = float((g > med + gap).mean())
+    dark = float((g < med - gap).mean())
+    return bright >= min_ink and bright > ratio * dark
 
 
 def dark_on_light(img):
-    """Grey, inverted and contrast-stretched copy of a light-on-dark image: dark writing on light ground.
-    Colour is dropped (a green board would invert to magenta) and the 1st-99th percentile is stretched,
-    so faint chalk becomes clear ink."""
+    """Grey, inverted copy of a light-on-dark image with the ground flattened: dark writing on even, light paper.
+    Colour is dropped (a green board would invert to magenta). The ground (a max filter wider than any stroke)
+    divides the image, which removes uneven light and dust; the ink is then stretched to full black."""
     g = 255 - cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
-    lo, hi = np.percentile(g, (1, 99))
-    if hi - lo >= 16:
-        g = np.clip((g.astype(np.float32) - lo) * (255.0 / (hi - lo)), 0, 255).astype(np.uint8)
-    return np.repeat(g[..., None], 3, axis=2)
+    h, w = g.shape
+    k = max(15, round(min(h, w) / 24)) | 1
+    bg = cv2.GaussianBlur(cv2.dilate(g, np.ones((k, k), np.uint8)), (0, 0), k / 2).astype(np.float32)
+    flat = np.clip(g.astype(np.float32) / np.maximum(bg, 1) * 255, 0, 255)
+    lo = float(np.percentile(flat, 0.2))
+    if lo < 200:
+        flat = np.clip((flat - lo) * (255 / (255 - lo)), 0, 255)
+    return np.repeat(flat.astype(np.uint8)[..., None], 3, axis=2)
 
 
 def normalize_polarity(img):

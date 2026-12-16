@@ -257,8 +257,24 @@ def ask(model, image, instruction, budget="json"):
     return texts[0], info[0]["stop"]
 
 
+LINE_MAX_H = 96          # experiment (SIKADEER_ON=line_scale): line crops taller than this are shrunk to it
+
+
+def _line_scale(images, vertical):
+    out = []
+    for im, v in zip(images, vertical):
+        side = im.shape[1] if v else im.shape[0]           # the line's thickness
+        if side > LINE_MAX_H:
+            f = LINE_MAX_H / side
+            im = cv2.resize(im, (max(8, round(im.shape[1] * f)), max(8, round(im.shape[0] * f))), interpolation=cv2.INTER_AREA)
+        out.append(im)
+    return out
+
+
 def read_lines(model, images, vertical, charset):
     """Read single-line images with both heads and cross-check them."""
+    if "line_scale" in ON:
+        images = _line_scale(images, vertical)
     ctc = ctc_read(model, images, vertical, charset)
     llm = llm_read(model, images, "text", [len(t) for t, _ in ctc])
     out = []
@@ -794,4 +810,8 @@ def text_with_line_check(model, image, charset, min_missing=0.15, min_chars=3):
     missing = sum((seen - have).values())
     if missing >= min_chars and missing >= min_missing * max(1, sum(seen.values())):
         return dict(lines, routed="lines", missing_chars=missing)
+    if "samemark" not in OFF and _norm(text) == _norm(p["text"]) and p["marked"] != p["text"]:
+        # Same text both ways: keep it, but show where the CTC reader saw something else (a rare character the
+        # decoder swapped for a common one, 睛 -> 晴, is only visible here).
+        out.update(marked=p["marked"], blocks=p["blocks"])
     return out
