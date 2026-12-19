@@ -13,6 +13,7 @@ region is cropped, cut into lines, and every line is read on its own. Short sequ
 from __future__ import annotations
 
 import json
+import re as _re
 import unicodedata
 
 import cv2
@@ -26,6 +27,15 @@ from .model import ctc_decode
 
 import os as _os
 OFF = set(filter(None, _os.environ.get("SIKADEER_OFF", "").split(",")))   # ablations only
+ON = set(filter(None, _os.environ.get("SIKADEER_ON", "").split(",")))     # experiments only
+
+
+def upright(image):
+    """-> (image with dark writing on a light ground, inverted?). Chalk on a blackboard or a white-on-dark sign
+    is turned into dark ink on light paper, the only polarity the line finder and the CTC reader handle."""
+    if "polarity" not in ON:                               # experiment only: measured worse on boards (eval/feedback)
+        return image, False
+    return D.normalize_polarity(image)
 
 # What the decoder says for a crop with nothing to read; a line reading this is an empty line.
 NO_TEXT = ("（沒有文字）", "(沒有文字)")
@@ -247,8 +257,24 @@ def ask(model, image, instruction, budget="json"):
     return texts[0], info[0]["stop"]
 
 
+LINE_MAX_H = 96          # experiment (SIKADEER_ON=line_scale): line crops taller than this are shrunk to it
+
+
+def _line_scale(images, vertical):
+    out = []
+    for im, v in zip(images, vertical):
+        side = im.shape[1] if v else im.shape[0]           # the line's thickness
+        if side > LINE_MAX_H:
+            f = LINE_MAX_H / side
+            im = cv2.resize(im, (max(8, round(im.shape[1] * f)), max(8, round(im.shape[0] * f))), interpolation=cv2.INTER_AREA)
+        out.append(im)
+    return out
+
+
 def read_lines(model, images, vertical, charset):
     """Read single-line images with both heads and cross-check them."""
+    if "line_scale" in ON:
+        images = _line_scale(images, vertical)
     ctc = ctc_read(model, images, vertical, charset)
     llm = llm_read(model, images, "text", [len(t) for t, _ in ctc])
     out = []
@@ -486,6 +512,7 @@ def read_page_lines(model, image, charset, pad=4, min_line_ratio=2.5):
 
     Returns dict(blocks=[dict(bbox, lines=[...])], text=..., marked=...).
     """
+    image, inverted = upright(image)
     H, W = image.shape[:2]
     original = image
     image = erase_rules(image)                             # table / form rules would split cells into columns
@@ -549,7 +576,7 @@ def read_page_lines(model, image, charset, pad=4, min_line_ratio=2.5):
     blocks = [b for b in blocks if b["lines"]]
     text = "\n\n".join("\n".join(l["text"] for l in b["lines"]) for b in blocks)
     marked = "\n\n".join("\n".join(mark(l["text"], l["uncertain"]) for l in b["lines"]) for b in blocks)
-    return dict(blocks=blocks, text=text, marked=marked)
+    return dict(blocks=blocks, text=text, marked=marked, inverted=inverted)
 
 
 def to_markdown(page):
@@ -567,7 +594,6 @@ def to_markdown(page):
 # --------------------------------------------------------------------------- #
 # markdown, regions and form fields built on the checked line readings
 # --------------------------------------------------------------------------- #
-import re as _re
 _HEAD = _re.compile(r"^(第[一二三四五六七八九十百零〇0-9]{1,4}[章節編篇條]|[一二三四五六七八九十]{1,3}、|[0-9]{1,2}(\.[0-9]{1,2}){0,2}\.?\s|[A-Z]\.\s|Appendix\b)")
 
 
@@ -649,31 +675,81 @@ def page_regions(p, H):
     return T.dump({"schema_version": T.SCHEMA_VERSION, "regions": regs})
 
 
+NAME_KEY = _re.compile(r"(姓名|名字|簽名|負責人|聯絡人|申請人|代理人|監護人|收件人|寄件人|Name\b|name\b)")
+
+
+def check_value(value, lines):
+    """Check one form value against the page read line by line, by BOTH readers.
+
+    The decoder's reading of a line shares the decoder's language prior with the field reading, so a value it
+    "confirms" is only checked against itself: a rare character in a name ("睛") becomes the common one ("晴")
+    in both. The CTC head has no language prior. -> dict(status, ctc=None|the CTC reading at that place):
+    confirmed (both readers agree), differs (the decoder's line holds the value, CTC reads something else
+    there), near (a line is almost the value; not flagged, as before), flagged (no line holds the value), empty."""
+    v = _norm(value)
+    if not v:
+        return dict(status="empty", ctc=None)
+    dec = [(_norm(l.get("text") or ""), _norm(l.get("ctc") or "")) for l in lines]
+    hit = [(d, c, d.index(v)) for d, c in dec if v in d]
+    if not hit:                                            # as before: a line that is almost the value
+        near = any(d and Levenshtein.distance(v, d) <= len(v) // 6 for d, _ in dec)
+        return dict(status="near" if near else "flagged", ctc=None)
+    for d, c, i0 in hit:
+        if v in c:
+            return dict(status="confirmed", ctc=v)
+    d, c, i0 = hit[0]
+    if not c:
+        return dict(status="confirmed_decoder_only", ctc=None)
+    return dict(status="differs", ctc=_aligned(d, c, i0, i0 + len(v)))
+
+
+def _aligned(a, b, i0, i1):
+    """The part of b that the edit alignment of a -> b maps a[i0:i1] onto."""
+    js = []
+    for tag, a0, a1, b0, b1 in Levenshtein.opcodes(a, b):
+        lo, hi = max(a0, i0), min(a1, i1)
+        if lo >= hi and not (tag == "insert" and i0 < a0 < i1):
+            continue
+        if tag in ("equal", "replace") and a1 - a0 == b1 - b0:
+            js += [b0 + lo - a0, b0 + hi - a0]
+        else:
+            js += [b0, b1]
+    return b[min(js):max(js)] if js else ""
+
+
 def read_kv_checked(model, image, charset):
-    """Form fields: the model's field structure, every value checked against the page read line by line
-    (decoder + CTC on each line). A value found in a checked line is confirmed; one that is not is flagged
-    (⟦value|?⟧ in `marked`) and left as the model read it. source is set to "unknown": the model's
+    """Form fields: the model's field structure, every value checked against the page read line by line by both
+    readers (check_value). A value no line holds is flagged ⟦value|?⟧; a value the CTC head reads differently
+    is marked ⟦value|ctc⟧ in `marked`. In a name field (NAME_KEY) a same-length CJK substitution is where the
+    decoder's prior is most likely wrong (names choose rare characters on purpose); with SIKADEER_ON=name_ctc
+    the CTC reading is used there (experiment; the span stays marked). source is set to "unknown": the model's
     handwritten/printed label was wrong on the demo form and no simple rule was checked to be reliable."""
     raw, info = llm_read(model, [image], "kv")[0]
     obj, status = T.parse_structured("kv", raw)
     if obj is None:
         return dict(text=raw, stop=info["stop"], status=status, checks=[])
     p = read_page_lines(model, image, charset)
-    lines = [_norm(l.get("text") or "") for b in p["blocks"] for l in b["lines"]]
-    page = "".join(lines)
-    checks = []
+    lines = [l for b in p["blocks"] for l in b["lines"]]
+    checks, marked_fields = [], []
     for f in obj["fields"]:
-        v = _norm(f["value"])
-        if not v:
-            st = "empty"
-        elif v in page or any(v in ln or (ln and Levenshtein.distance(v, ln) <= len(v) // 6) for ln in lines):
-            st = "confirmed"
-        else:
-            st = "flagged"
-        checks.append(dict(key=f["key"], value=f["value"], model_source=f["source"], status=st))
+        c = check_value(f["value"], lines)
+        if "kv_ctc" not in ON and c["status"] in ("differs", "confirmed_decoder_only", "near"):
+            c = dict(status="confirmed", ctc=c["ctc"])    # released behaviour: the decoder's line reading confirms
+        st, alt, shown = c["status"], c["ctc"], f["value"]
+        if st == "differs" and "name_ctc" in ON and NAME_KEY.search(f["key"]):
+            v = _norm(f["value"])
+            if len(alt) == len(v) and all("\u3400" <= ch <= "\u9fff" for a, b in zip(v, alt) if a != b for ch in a + b):
+                f["value"], st = alt, "differs_picked_ctc"
+        checks.append(dict(key=f["key"], value=f["value"], model_source=f["source"], status=st, ctc=alt))
         f["source"] = "unknown"
-    marked = dict(obj, fields=[dict(f, value=f["value"] if c["status"] != "flagged" else f"⟦{f['value']}|?⟧")
-                               for f, c in zip(obj["fields"], checks)])
+        if st == "flagged":
+            shown = f"⟦{f['value']}|?⟧"
+        elif st.startswith("differs"):
+            shown = f"⟦{shown}|{alt}⟧"
+        else:
+            shown = f["value"]
+        marked_fields.append(dict(f, value=shown))
+    marked = dict(obj, fields=marked_fields)
     return dict(text=T.dump(obj), marked=T.dump(marked), stop=info["stop"], status=status, checks=checks)
 
 
@@ -707,22 +783,37 @@ def is_document(image):
 
 
 def text_with_line_check(model, image, charset, min_missing=0.15, min_chars=3):
-    """Default text task. The whole-image reading is kept, except on a small paper-like image (form, note)
-    where the line-by-line CTC readings hold a clear share of characters the whole reading left out
-    (handwritten values on a printed form): then the checked line-by-line reading is used."""
-    (text, info), = llm_read(model, [image], "text")
+    """Default text task. The whole-image reading is kept, except
+    - on a small paper-like image (form, note) where the line-by-line CTC readings hold a clear share of
+      characters the whole reading left out (handwritten values on a printed form), and
+    - (experiment, SIKADEER_ON=polarity) on light writing on a dark ground, at any size, the line-by-line
+      reading of the board turned dark-on-light. Measured 12/16 on 146 synthetic boards it is WORSE than the
+      whole reading (eval/feedback/RESULTS.md), so it is off by default.
+    In both cases the checked line-by-line reading is returned."""
+    up, inverted = upright(image)
+    seen_by_decoder = up if inverted and "decoder_inverted" in ON else image
+    (text, info), = llm_read(model, [seen_by_decoder], "text")
     out = dict(text=text, stop=info["stop"])
-    if "textcheck" in OFF or max(image.shape[:2]) > D.MAX_SIDE or not is_document(image):
+    if "textcheck" in OFF:
+        return out
+    if not inverted and (max(image.shape[:2]) > D.MAX_SIDE or not is_document(image)):
         return out
     p = read_page_lines(model, image, charset)
     if p.get("fallback"):
         return out
+    stops = [l.get("stop", "eos") for b in p["blocks"] for l in b["lines"]]
+    lines = dict(text=p["text"], marked=p["marked"], stop="loop" if "loop" in stops else "cap" if "cap" in stops else "eos",
+                 blocks=p["blocks"])
+    if inverted:
+        return dict(lines, routed="lines-inverted", whole_text=text)
     from collections import Counter
     have = Counter(_norm(text))
     seen = Counter("".join(_norm(l.get("ctc") or "") for b in p["blocks"] for l in b["lines"]))
     missing = sum((seen - have).values())
     if missing >= min_chars and missing >= min_missing * max(1, sum(seen.values())):
-        stops = [l.get("stop", "eos") for b in p["blocks"] for l in b["lines"]]
-        return dict(text=p["text"], marked=p["marked"], stop="loop" if "loop" in stops else "cap" if "cap" in stops else "eos",
-                    blocks=p["blocks"], routed="lines", missing_chars=missing)
+        return dict(lines, routed="lines", missing_chars=missing)
+    if "samemark" in ON and _norm(text) == _norm(p["text"]) and p["marked"] != p["text"]:
+        # Same text both ways: keep it, but show where the CTC reader saw something else (a rare character the
+        # decoder swapped for a common one, 睛 -> 晴, is only visible here).
+        out.update(marked=p["marked"], blocks=p["blocks"])
     return out
